@@ -1065,6 +1065,16 @@ impl WindowMruUi {
         }
     }
 
+    /// State for the IPC: whether the switcher is open, the ids of the windows it shows (after
+    /// scope and filter, most recently used first), and the selected id.
+    pub fn ipc_state(&self) -> (bool, Vec<u64>, Option<u64>) {
+        let UiState::Open(inner) = &self.state else {
+            return (false, Vec::new(), None);
+        };
+        let windows = inner.wmru.thumbnails().map(|t| t.id.get()).collect();
+        (true, windows, inner.wmru.current_id.map(MappedId::get))
+    }
+
     pub fn current_window_id(&self) -> Option<MappedId> {
         let UiState::Open(inner) = &self.state else {
             return None;
@@ -1100,6 +1110,11 @@ impl WindowMruUi {
         mut ctx: RenderCtx<R>,
         push: &mut dyn FnMut(WindowMruUiRenderElement<R>),
     ) {
+        // An external shell draws the switcher.
+        if self.config.borrow().recent_windows.external {
+            return;
+        }
+
         let (inner, progress) = match &self.state {
             UiState::Closed { .. } => return,
             UiState::Closing { inner, anim } => (inner, anim.clamped_value()),

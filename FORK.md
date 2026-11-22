@@ -279,3 +279,22 @@ dispatch design reference [julianjc84/niri](https://github.com/julianjc84/niri),
 branch `feat/configurable-touch-gestures`, reference `464f45a`. That fork's wider
 touchscreen/IPC subsystem was not imported. Existing upstream licensing is
 retained; see [LICENSE](LICENSE).
+
+
+## External window switcher (`recent-windows { external }`)
+
+```kdl
+recent-windows {
+    external        // niri doesn't draw the Alt-Tab UI; a shell does
+    chord-ms 60     // Tab pressed < 60 ms before Alt/Super acts as Alt+Tab / Mod+Tab
+}
+```
+
+- `external`: the switcher keeps working as usual (binds, selection, confirm on
+  modifier release, Escape) but draws nothing. Its state is sent on the event
+  stream as `RecentWindowsChanged { open, windows, selected }` (`windows` follows the
+  current scope and filter, most recently used first).
+- `chord-ms`: a plain (or Shift) Tab press is held back for that long. If Alt or
+  Super goes down meanwhile, the Tab is swallowed and the matching switcher bind
+  runs, so Tab+Mod behaves exactly like Mod+Tab. Otherwise the Tab is delivered to
+  the focused window (delayed by at most `chord-ms`). 0 (default) disables it.

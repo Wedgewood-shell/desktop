@@ -1726,6 +1726,20 @@ pub enum Event {
         /// be converted to a `String` (e.g. contained invalid UTF-8 bytes).
         path: Option<String>,
     },
+    /// The recent windows (Alt-Tab) switcher changed.
+    ///
+    /// Sent whenever the switcher opens, closes, moves its selection, or its scope or filter
+    /// changes. Mainly useful together with `recent-windows { external }`, where niri doesn't draw
+    /// the switcher itself.
+    RecentWindowsChanged {
+        /// Whether the switcher is open. While it is open, niri still holds the keyboard and
+        /// confirms the selection when all modifiers are released.
+        open: bool,
+        /// Ids of the windows currently shown (after scope and filter), most recently used first.
+        windows: Vec<u64>,
+        /// Id of the selected window.
+        selected: Option<u64>,
+    },
     /// The screencasts have changed.
     CastsChanged {
         /// The new screencast information.

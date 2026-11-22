@@ -399,6 +399,10 @@ pub struct Niri {
 
     pub window_mru_ui: WindowMruUi,
     pub pending_mru_commit: Option<PendingMruCommit>,
+    /// Last switcher state sent over IPC.
+    pub ipc_mru_sent: (bool, Vec<u64>, Option<u64>),
+    /// A Tab press held back while waiting for Alt/Super to follow it (Tab+Mod chord).
+    pub pending_chord_tab: Option<PendingChordTab>,
 
     pub pick_window: Option<async_channel::Sender<Option<MappedId>>>,
     pub pick_color: Option<async_channel::Sender<Option<niri_ipc::PickedColor>>>,
@@ -643,6 +647,14 @@ pub struct PendingMruCommit {
     id: MappedId,
     token: RegistrationToken,
     stamp: Duration,
+}
+
+/// A Tab press (no Alt/Super yet) held back for `recent-windows { chord-ms }`.
+#[derive(Debug)]
+pub struct PendingChordTab {
+    pub key_code: Keycode,
+    pub time: u32,
+    pub token: RegistrationToken,
 }
 
 impl RedrawState {
@@ -2644,6 +2656,8 @@ impl Niri {
 
             window_mru_ui,
             pending_mru_commit: None,
+            ipc_mru_sent: (false, Vec::new(), None),
+            pending_chord_tab: None,
 
             pick_window: None,
             pick_color: None,

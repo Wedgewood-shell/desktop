@@ -521,6 +521,15 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
                         let description = parts.join(" and ");
                         println!("Screenshot captured: {description}");
                     }
+                    Event::RecentWindowsChanged {
+                        open,
+                        windows,
+                        selected,
+                    } => {
+                        println!(
+                            "Recent windows: open={open}, selected={selected:?}, windows={windows:?}"
+                        );
+                    }
                     Event::CastsChanged { casts } => {
                         println!("Casts changed: {casts:?}");
                     }

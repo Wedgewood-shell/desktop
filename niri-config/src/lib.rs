@@ -2340,6 +2340,8 @@ mod tests {
                 on: false,
                 debounce_ms: 750,
                 open_delay_ms: 150,
+                external: false,
+                chord_ms: 0,
                 highlight: MruHighlight {
                     active_color: Color {
                         r: 0.0,

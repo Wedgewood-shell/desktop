@@ -11,6 +11,11 @@ pub struct RecentWindows {
     pub on: bool,
     pub debounce_ms: u16,
     pub open_delay_ms: u16,
+    /// Don't draw the switcher; only report it over IPC (`RecentWindowsChanged`).
+    pub external: bool,
+    /// How long (ms) a Tab press with no modifier is held back, waiting for Alt/Super to follow
+    /// it, so that Tab+Mod behaves like Mod+Tab. 0 disables this.
+    pub chord_ms: u16,
     pub highlight: MruHighlight,
     pub previews: MruPreviews,
     pub binds: Vec<Bind>,
@@ -22,6 +27,8 @@ impl Default for RecentWindows {
             on: true,
             debounce_ms: 750,
             open_delay_ms: 150,
+            external: false,
+            chord_ms: 0,
             highlight: MruHighlight::default(),
             previews: MruPreviews::default(),
             binds: default_binds(),
@@ -40,6 +47,10 @@ pub struct RecentWindowsPart {
     #[knuffel(child, unwrap(argument))]
     pub open_delay_ms: Option<u16>,
     #[knuffel(child)]
+    pub external: bool,
+    #[knuffel(child, unwrap(argument))]
+    pub chord_ms: Option<u16>,
+    #[knuffel(child)]
     pub highlight: Option<MruHighlightPart>,
     #[knuffel(child)]
     pub previews: Option<MruPreviewsPart>,
@@ -54,7 +65,8 @@ impl MergeWith<RecentWindowsPart> for RecentWindows {
             self.on = false;
         }
 
-        merge_clone!((self, part), debounce_ms, open_delay_ms);
+        merge_clone!((self, part), debounce_ms, open_delay_ms, chord_ms);
+        self.external |= part.external;
         merge!((self, part), highlight, previews);
 
         if let Some(part) = &part.binds {

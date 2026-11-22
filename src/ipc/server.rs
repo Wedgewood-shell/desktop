@@ -663,6 +663,27 @@ impl State {
         self.ipc_refresh_windows();
         self.ipc_refresh_overview();
         self.ipc_refresh_views();
+        self.ipc_refresh_recent_windows();
+    }
+
+    /// Reports the recent windows switcher to event stream clients when it changes.
+    fn ipc_refresh_recent_windows(&mut self) {
+        let Some(server) = &self.niri.ipc_server else {
+            return;
+        };
+
+        let current = self.niri.window_mru_ui.ipc_state();
+        if self.niri.ipc_mru_sent == current {
+            return;
+        }
+        self.niri.ipc_mru_sent = current.clone();
+
+        let (open, windows, selected) = current;
+        server.send_event(Event::RecentWindowsChanged {
+            open,
+            windows,
+            selected,
+        });
     }
 
     /// Sends live view (camera) changes to view stream clients.

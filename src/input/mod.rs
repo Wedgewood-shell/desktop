@@ -49,7 +49,7 @@ use self::spatial_movement_grab::SpatialMovementGrab;
 use crate::dbus::freedesktop_a11y::KbMonBlock;
 use crate::layout::scrolling::ScrollDirection;
 use crate::layout::{ActivateWindow, LayoutElement as _};
-use crate::niri::{CastTarget, PointerVisibility, State};
+use crate::niri::{CastTarget, PendingChordTab, PointerVisibility, State};
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
 use crate::utils::spawning::{spawn, spawn_sh};
@@ -494,6 +494,56 @@ impl State {
                     return FilterResult::Intercept(None);
                 }
 
+                // Tab+Mod chord: see `recent_windows.chord_ms`.
+                if let Some(pending) = &this.niri.pending_chord_tab {
+                    let pending_code = pending.key_code;
+                    if key_code == pending_code {
+                        if !pressed {
+                            // Tab was tapped on its own: deliver the press, then this release.
+                            this.flush_chord_tab();
+                        }
+                    } else if pressed {
+                        let chord_bind = if modifiers.intersects(Modifiers::ALT | Modifiers::SUPER)
+                        {
+                            let config = this.niri.config.borrow();
+                            let bindings =
+                                make_binds_iter(&config, &mut this.niri.window_mru_ui, modifiers);
+                            find_configured_bind(
+                                bindings,
+                                mod_key,
+                                Trigger::Keysym(Keysym::Tab),
+                                *mods,
+                            )
+                            .filter(|bind| !(is_inhibiting_shortcuts && bind.allow_inhibiting))
+                        } else {
+                            None
+                        };
+
+                        if let Some(bind) = chord_bind {
+                            // Mod arrived right after Tab: act as if Mod+Tab was pressed. The Tab
+                            // was never delivered, so swallow its release too.
+                            let pending = this.niri.pending_chord_tab.take().unwrap();
+                            this.niri.event_loop.remove(pending.token);
+                            this.niri.suppressed_keys.insert(pending.key_code);
+                            this.handle_bind(bind);
+                            return FilterResult::Forward;
+                        }
+
+                        // Something else was pressed: the Tab was a normal press.
+                        this.flush_chord_tab();
+                    }
+                } else if pressed
+                    && raw == Some(Keysym::Tab)
+                    && this.start_chord_tab(
+                        key_code,
+                        time,
+                        modifiers,
+                        is_inhibiting_shortcuts,
+                    )
+                {
+                    return FilterResult::Intercept(None);
+                }
+
                 // Check if all modifiers were released while the MRU UI was open. If so, close the
                 // UI (which will also transfer the focus to the current MRU UI selection).
                 if this.niri.window_mru_ui.is_open() && !pressed && modifiers.is_empty() {
@@ -571,6 +621,66 @@ impl State {
         self.handle_bind(bind.clone());
 
         self.start_key_repeat(bind);
+    }
+
+    /// Holds back a plain Tab press for `recent-windows { chord-ms }`, in case Alt or Super
+    /// follows it right away (Tab+Mod behaving like Mod+Tab). Returns whether it was held.
+    fn start_chord_tab(
+        &mut self,
+        key_code: Keycode,
+        time: u32,
+        modifiers: Modifiers,
+        is_inhibiting_shortcuts: bool,
+    ) -> bool {
+        let chord_ms = {
+            let config = self.niri.config.borrow();
+            if !config.recent_windows.on {
+                return false;
+            }
+            config.recent_windows.chord_ms
+        };
+        if chord_ms == 0
+            || !(modifiers - Modifiers::SHIFT).is_empty()
+            || is_inhibiting_shortcuts
+            || self.niri.is_locked()
+            || self.niri.window_mru_ui.is_open()
+            || self.niri.screenshot_ui.is_open()
+        {
+            return false;
+        }
+
+        let timer = Timer::from_duration(Duration::from_millis(u64::from(chord_ms)));
+        let token = self
+            .niri
+            .event_loop
+            .insert_source(timer, |_, _, state| {
+                if let Some(pending) = state.niri.pending_chord_tab.take() {
+                    state.forward_chord_tab(pending.key_code, pending.time);
+                }
+                TimeoutAction::Drop
+            })
+            .unwrap();
+        self.niri.pending_chord_tab = Some(PendingChordTab {
+            key_code,
+            time,
+            token,
+        });
+        true
+    }
+
+    /// Delivers a held-back Tab press now.
+    fn flush_chord_tab(&mut self) {
+        if let Some(pending) = self.niri.pending_chord_tab.take() {
+            self.niri.event_loop.remove(pending.token);
+            self.forward_chord_tab(pending.key_code, pending.time);
+        }
+    }
+
+    fn forward_chord_tab(&mut self, key_code: Keycode, time: u32) {
+        self.niri.mru_apply_keyboard_commit();
+        let serial = SERIAL_COUNTER.next_serial();
+        let keyboard = self.niri.seat.get_keyboard().unwrap();
+        keyboard.input_forward(self, key_code, KeyState::Pressed, serial, time, false);
     }
 
     fn start_key_repeat(&mut self, bind: Bind) {
