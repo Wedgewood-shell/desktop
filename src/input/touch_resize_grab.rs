@@ -7,15 +7,23 @@ use smithay::input::SeatHandler;
 use smithay::utils::{IsAlive, Logical, Point, Serial};
 
 use crate::niri::State;
+use crate::utils::ResizeEdge;
 
 pub struct TouchResizeGrab {
     start_data: TouchGrabStartData<State>,
     window: Window,
+    edges: ResizeEdge,
+    changed_width: bool,
 }
 
 impl TouchResizeGrab {
-    pub fn new(start_data: TouchGrabStartData<State>, window: Window) -> Self {
-        Self { start_data, window }
+    pub fn new(start_data: TouchGrabStartData<State>, window: Window, edges: ResizeEdge) -> Self {
+        Self {
+            start_data,
+            window,
+            edges,
+            changed_width: false,
+        }
     }
 
     fn on_ungrab(&mut self, state: &mut State) {
@@ -48,6 +56,15 @@ impl TouchGrab<State> for TouchResizeGrab {
             return;
         }
 
+        if self.changed_width
+            && data
+                .niri
+                .layout
+                .snap_maximize_if_wide(&self.window)
+                .is_some()
+        {
+            data.niri.queue_redraw_all();
+        }
         handle.unset_grab(self, data);
     }
 
@@ -72,6 +89,7 @@ impl TouchGrab<State> for TouchResizeGrab {
                 .layout
                 .interactive_resize_update(&self.window, delta);
             if ongoing {
+                self.changed_width = self.edges.intersects(ResizeEdge::LEFT_RIGHT) && delta.x != 0.;
                 return;
             }
         }

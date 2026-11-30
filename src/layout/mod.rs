@@ -492,6 +492,42 @@ pub struct InteractiveResizeData {
     pub(self) edges: ResizeEdge,
 }
 
+#[derive(Clone, Copy)]
+enum InteractiveResizeUpdate {
+    Motion(Point<f64, Logical>),
+    Width(i32),
+}
+
+impl InteractiveResizeUpdate {
+    fn window_size(
+        self,
+        original: Size<f64, Logical>,
+        edges: ResizeEdge,
+        centered_column: bool,
+    ) -> (i32, i32) {
+        let (width, height) = match self {
+            Self::Motion(delta) => {
+                let mut dx = if edges.contains(ResizeEdge::LEFT) {
+                    -delta.x
+                } else {
+                    delta.x
+                };
+                let dy = if edges.contains(ResizeEdge::TOP) {
+                    -delta.y
+                } else {
+                    delta.y
+                };
+                if centered_column {
+                    dx *= 2.;
+                }
+                (original.w + dx, original.h + dy)
+            }
+            Self::Width(width) => return (width, original.h.round() as i32),
+        };
+        (width.round() as i32, height.round() as i32)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum ConfigureIntent {
     /// A configure is not needed (no changes to server pending state).
@@ -4609,6 +4645,48 @@ impl<W: LayoutElement> Layout<W> {
         window: &W::Id,
         delta: Point<f64, Logical>,
     ) -> bool {
+        self.interactive_resize_update_inner(window, InteractiveResizeUpdate::Motion(delta))
+    }
+
+    pub(crate) fn is_smart_full_width(&self, window: &W::Id) -> bool {
+        self.active_workspace()
+            .is_some_and(|ws| ws.is_smart_full_width(window))
+    }
+
+    pub(crate) fn set_smart_full_width(&mut self, window: &W::Id, full_width: bool) -> bool {
+        self.active_workspace_mut()
+            .is_some_and(|ws| ws.set_smart_full_width(window, full_width))
+    }
+
+    /// Initial, half-work-area and full-work-area widths, excluding the tile border.
+    pub(crate) fn pinch_resize_widths(&self, window: &W::Id) -> Option<(f64, f64, f64)> {
+        let ws = self.active_workspace()?;
+        let tile = ws.tiles().find(|tile| tile.window().id() == window)?;
+        let available = ws.working_area().size.w;
+        Some((
+            tile.window()
+                .expected_size()
+                .map_or_else(|| tile.window_size().w, |size| f64::from(size.w)),
+            tile.window_width_for_tile_width(available / 2.).max(1.),
+            tile.window_width_for_tile_width(available).max(1.),
+        ))
+    }
+
+    pub(crate) fn snap_maximize_if_wide(&mut self, window: &W::Id) -> Option<bool> {
+        self.workspaces_mut()
+            .find(|ws| ws.has_window(window))?
+            .snap_maximize_if_wide(Some(window))
+    }
+
+    pub(crate) fn interactive_resize_width(&mut self, window: &W::Id, width: i32) -> bool {
+        self.interactive_resize_update_inner(window, InteractiveResizeUpdate::Width(width))
+    }
+
+    fn interactive_resize_update_inner(
+        &mut self,
+        window: &W::Id,
+        update: InteractiveResizeUpdate,
+    ) -> bool {
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if move_.tile.window().id() == window {
                 return false;
@@ -4620,7 +4698,7 @@ impl<W: LayoutElement> Layout<W> {
                 for mon in monitors {
                     for ws in &mut mon.workspaces {
                         if ws.has_window(window) {
-                            return ws.interactive_resize_update(window, delta);
+                            return ws.interactive_resize_update(window, update);
                         }
                     }
                 }
@@ -4628,7 +4706,7 @@ impl<W: LayoutElement> Layout<W> {
             MonitorSet::NoOutputs { workspaces, .. } => {
                 for ws in workspaces {
                     if ws.has_window(window) {
-                        return ws.interactive_resize_update(window, delta);
+                        return ws.interactive_resize_update(window, update);
                     }
                 }
             }

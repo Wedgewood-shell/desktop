@@ -14,7 +14,8 @@ use super::scrolling::ColumnWidth;
 use super::tile::{Tile, TileRenderElement, TileRenderSnapshot};
 use super::workspace::{InteractiveResize, ResolvedSize};
 use super::{
-    ConfigureIntent, InteractiveResizeData, LayoutElement, Options, RemovedTile, SizeFrac,
+    ConfigureIntent, InteractiveResizeData, InteractiveResizeUpdate, LayoutElement, Options,
+    RemovedTile, SizeFrac,
 };
 use crate::animation::{Animation, Clock};
 use crate::niri_render_elements;
@@ -1121,10 +1122,10 @@ impl<W: LayoutElement> FloatingSpace<W> {
         true
     }
 
-    pub fn interactive_resize_update(
+    pub(super) fn interactive_resize_update(
         &mut self,
         window: &W::Id,
-        delta: Point<f64, Logical>,
+        update: InteractiveResizeUpdate,
     ) -> bool {
         let Some(resize) = &self.interactive_resize else {
             return false;
@@ -1134,27 +1135,13 @@ impl<W: LayoutElement> FloatingSpace<W> {
             return false;
         }
 
-        let original_window_size = resize.original_window_size;
         let edges = resize.data.edges;
-
+        let (width, height) = update.window_size(resize.original_window_size, edges, false);
         if edges.intersects(ResizeEdge::LEFT_RIGHT) {
-            let mut dx = delta.x;
-            if edges.contains(ResizeEdge::LEFT) {
-                dx = -dx;
-            };
-
-            let window_width = (original_window_size.w + dx).round() as i32;
-            self.set_window_width(Some(window), SizeChange::SetFixed(window_width), false);
+            self.set_window_width(Some(window), SizeChange::SetFixed(width), false);
         }
-
         if edges.intersects(ResizeEdge::TOP_BOTTOM) {
-            let mut dy = delta.y;
-            if edges.contains(ResizeEdge::TOP) {
-                dy = -dy;
-            };
-
-            let window_height = (original_window_size.h + dy).round() as i32;
-            self.set_window_height(Some(window), SizeChange::SetFixed(window_height), false);
+            self.set_window_height(Some(window), SizeChange::SetFixed(height), false);
         }
 
         true

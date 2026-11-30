@@ -15,7 +15,10 @@ use super::monitor::InsertPosition;
 use super::tab_indicator::{TabIndicator, TabIndicatorRenderElement, TabInfo};
 use super::tile::{Tile, TileRenderElement, TileRenderSnapshot};
 use super::workspace::{InteractiveResize, ResolvedSize};
-use super::{ConfigureIntent, HitType, InteractiveResizeData, LayoutElement, Options, RemovedTile};
+use super::{
+    ConfigureIntent, HitType, InteractiveResizeData, InteractiveResizeUpdate, LayoutElement,
+    Options, RemovedTile,
+};
 use crate::animation::{Animation, Clock};
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::layout::SizingMode;
@@ -2759,6 +2762,26 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         cancel_resize_for_column(&mut self.interactive_resize, col);
     }
 
+    pub(super) fn is_smart_full_width(&self, window: &W::Id) -> bool {
+        self.columns.get(self.active_column_idx).is_some_and(|col| {
+            col.contains(window) && col.is_full_width && col.smart_edges_area().is_some()
+        })
+    }
+
+    pub(super) fn set_smart_full_width(&mut self, window: &W::Id, full_width: bool) -> bool {
+        let Some(col) = self.columns.iter_mut().find(|col| col.contains(window)) else {
+            return false;
+        };
+        if col.smart_edges_area().is_none() {
+            return false;
+        }
+        if col.is_full_width != full_width {
+            col.toggle_full_width();
+            cancel_resize_for_column(&mut self.interactive_resize, col);
+        }
+        true
+    }
+
     pub fn set_window_width(&mut self, window: Option<&W::Id>, change: SizeChange) {
         if self.columns.is_empty() {
             return;
@@ -3784,10 +3807,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         true
     }
 
-    pub fn interactive_resize_update(
+    pub(super) fn interactive_resize_update(
         &mut self,
         window: &W::Id,
-        delta: Point<f64, Logical>,
+        update: InteractiveResizeUpdate,
     ) -> bool {
         let Some(resize) = &self.interactive_resize else {
             return false;
@@ -3811,35 +3834,19 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             .position(|tile| tile.window().id() == window)
             .unwrap();
 
-        if resize.data.edges.intersects(ResizeEdge::LEFT_RIGHT) {
-            let mut dx = delta.x;
-            if resize.data.edges.contains(ResizeEdge::LEFT) {
-                dx = -dx;
-            };
-
-            if is_centering {
-                dx *= 2.;
-            }
-
-            let window_width = (resize.original_window_size.w + dx).round() as i32;
-            col.set_column_width(SizeChange::SetFixed(window_width), Some(tile_idx), false);
+        let edges = resize.data.edges;
+        let (width, height) = update.window_size(resize.original_window_size, edges, is_centering);
+        if edges.intersects(ResizeEdge::LEFT_RIGHT) {
+            col.set_column_width(SizeChange::SetFixed(width), Some(tile_idx), false);
         }
 
-        if resize.data.edges.intersects(ResizeEdge::TOP_BOTTOM) {
-            // Prevent the simplest case of weird resizing (top edge when this is the topmost
-            // window).
-            if !(resize.data.edges.contains(ResizeEdge::TOP) && tile_idx == 0) {
-                let mut dy = delta.y;
-                if resize.data.edges.contains(ResizeEdge::TOP) {
-                    dy = -dy;
-                };
-
-                // FIXME: some smarter height distribution would be nice here so that vertical
-                // resizes work as expected in more cases.
-
-                let window_height = (resize.original_window_size.h + dy).round() as i32;
-                col.set_window_height(SizeChange::SetFixed(window_height), Some(tile_idx), false);
-            }
+        // Prevent resizing the top edge of the topmost window.
+        if edges.intersects(ResizeEdge::TOP_BOTTOM)
+            && !(edges.contains(ResizeEdge::TOP) && tile_idx == 0)
+        {
+            // FIXME: some smarter height distribution would be nice here so that vertical
+            // resizes work as expected in more cases.
+            col.set_window_height(SizeChange::SetFixed(height), Some(tile_idx), false);
         }
 
         true
@@ -5036,17 +5043,28 @@ impl<W: LayoutElement> Column<W> {
     /// Edge rectangle for an eligible single-window full-width column, in tile-local coordinates
     /// relative to the tile's position when the column is aligned at the working area's left gap.
     fn smart_edges_rect(&self, tile_size: Size<f64, Logical>) -> Option<Rectangle<f64, Logical>> {
+        let full_width =
+            self.is_full_width || matches!(self.width, ColumnWidth::Proportion(p) if p >= 1.);
+        if !full_width || tile_size.w <= 0. || tile_size.h <= 0. {
+            return None;
+        }
+
+        let edges = self.smart_edges_area()?;
+        let gaps = self.options.layout.gaps;
+        let aligned = Point::from((
+            self.working_area.loc.x + gaps,
+            self.working_area.loc.y + gaps,
+        ));
+        Some(Rectangle::new(edges.loc - aligned, edges.size))
+    }
+
+    /// Where this column would extend if it were made full-width.
+    fn smart_edges_area(&self) -> Option<Rectangle<f64, Logical>> {
         if !self.options.layout.full_width_to_edges
             || self.tiles.len() != 1
             || self.display_mode != ColumnDisplay::Normal
             || !self.pending_sizing_mode().is_normal()
         {
-            return None;
-        }
-
-        let full_width =
-            self.is_full_width || matches!(self.width, ColumnWidth::Proportion(p) if p >= 1.);
-        if !full_width {
             return None;
         }
 
@@ -5074,18 +5092,11 @@ impl<W: LayoutElement> Column<W> {
             || (max.h > 0 && f64::from(max.h) < edges_size.h)
             || f64::from(min.w) > edges_size.w
             || f64::from(min.h) > edges_size.h
-            || tile_size.w <= 0.
-            || tile_size.h <= 0.
         {
             return None;
         }
 
-        let gaps = self.options.layout.gaps;
-        let aligned = Point::from((
-            self.working_area.loc.x + gaps,
-            self.working_area.loc.y + gaps,
-        ));
-        Some(Rectangle::new(edges.loc - aligned, edges_size))
+        Some(edges)
     }
 
     fn width(&self) -> f64 {

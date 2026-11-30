@@ -24,8 +24,8 @@ use super::scrolling::{
 use super::shadow::Shadow;
 use super::tile::{Tile, TileRenderSnapshot};
 use super::{
-    ActivateWindow, HitType, InsertPosition, InteractiveResizeData, LayoutElement, Options,
-    RemovedTile, SizeFrac,
+    ActivateWindow, HitType, InsertPosition, InteractiveResizeData, InteractiveResizeUpdate,
+    LayoutElement, Options, RemovedTile, SizeFrac,
 };
 use crate::animation::Clock;
 use crate::niri_render_elements;
@@ -1180,6 +1180,7 @@ impl<W: LayoutElement> Workspace<W> {
         } else {
             self.scrolling.toggle_width(forwards);
         }
+        self.snap_maximize_if_wide(None);
     }
 
     pub fn toggle_full_width(&mut self) {
@@ -1191,12 +1192,47 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.toggle_full_width();
     }
 
+    pub(super) fn is_smart_full_width(&self, window: &W::Id) -> bool {
+        self.scrolling.is_smart_full_width(window)
+    }
+
+    pub(super) fn set_smart_full_width(&mut self, window: &W::Id, full_width: bool) -> bool {
+        self.scrolling.set_smart_full_width(window, full_width)
+    }
+
+    /// Snap a normal window based on the size requested by a deliberate resize, not on map.
+    /// Returns whether the snap used smart full-width (rather than maximize-to-edges).
+    pub(super) fn snap_maximize_if_wide(&mut self, window: Option<&W::Id>) -> Option<bool> {
+        self.output.as_ref()?;
+        let id = window.or_else(|| self.active_window().map(|win| win.id()))?;
+        let tile = self.tiles().find(|tile| tile.window().id() == id)?;
+        if !tile.window().pending_sizing_mode().is_normal()
+            || tile.window().is_pending_windowed_fullscreen()
+            || self.is_smart_full_width(id)
+        {
+            return None;
+        }
+        let width = tile.tile_expected_or_current_size().w;
+        let available = self.working_area().size.w;
+        if available <= 0. || width < available * 0.95 {
+            return None;
+        }
+        let id = id.clone();
+        self.interactive_resize_end(Some(&id));
+        let smart = self.set_smart_full_width(&id, true);
+        if !smart {
+            self.set_maximized(&id, true);
+        }
+        Some(smart)
+    }
+
     pub fn set_column_width(&mut self, change: SizeChange) {
         if self.floating_is_active.get() {
             self.floating.set_window_width(None, change, true);
         } else {
             self.scrolling.set_window_width(None, change);
         }
+        self.snap_maximize_if_wide(None);
     }
 
     pub fn set_window_width(&mut self, window: Option<&W::Id>, change: SizeChange) {
@@ -1207,6 +1243,7 @@ impl<W: LayoutElement> Workspace<W> {
         } else {
             self.scrolling.set_window_width(window, change);
         }
+        self.snap_maximize_if_wide(window);
     }
 
     pub fn set_window_height(&mut self, window: Option<&W::Id>, change: SizeChange) {
@@ -1236,6 +1273,7 @@ impl<W: LayoutElement> Workspace<W> {
         } else {
             self.scrolling.toggle_window_width(window, forwards);
         }
+        self.snap_maximize_if_wide(window);
     }
 
     pub fn toggle_window_height(&mut self, window: Option<&W::Id>, forwards: bool) {
@@ -1253,6 +1291,7 @@ impl<W: LayoutElement> Workspace<W> {
             return;
         }
         self.scrolling.expand_column_to_available_width();
+        self.snap_maximize_if_wide(None);
     }
 
     pub fn set_fullscreen(&mut self, window: &W::Id, is_fullscreen: bool) {
@@ -1941,15 +1980,15 @@ impl<W: LayoutElement> Workspace<W> {
         }
     }
 
-    pub fn interactive_resize_update(
+    pub(super) fn interactive_resize_update(
         &mut self,
         window: &W::Id,
-        delta: Point<f64, Logical>,
+        update: InteractiveResizeUpdate,
     ) -> bool {
         if self.floating.has_window(window) {
-            self.floating.interactive_resize_update(window, delta)
+            self.floating.interactive_resize_update(window, update)
         } else {
-            self.scrolling.interactive_resize_update(window, delta)
+            self.scrolling.interactive_resize_update(window, update)
         }
     }
 

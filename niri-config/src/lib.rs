@@ -904,6 +904,7 @@ mod tests {
             }
 
             gestures {
+                pinch-resize { off; }
                 dnd-edge-view-scroll {
                     trigger-width 10
                     max-speed 50
@@ -1702,6 +1703,9 @@ mod tests {
                     top_right: false,
                     bottom_left: false,
                     bottom_right: false,
+                },
+                pinch_resize: PinchResize {
+                    off: true,
                 },
             },
             touchpad_gestures: [],

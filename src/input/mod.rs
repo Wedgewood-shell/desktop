@@ -63,6 +63,7 @@ pub mod configured_swipe;
 pub mod move_grab;
 pub mod pick_color_grab;
 pub mod pick_window_grab;
+pub(crate) mod pinch_resize;
 pub mod resize_grab;
 pub mod scroll_swipe_gesture;
 pub mod scroll_tracker;
@@ -264,6 +265,8 @@ impl State {
     }
 
     fn on_device_removed(&mut self, device: impl Device) {
+        self.clear_pinch_resize(&device.id());
+
         if device.has_capability(DeviceCapability::TabletTool) {
             let tablet_seat = self.niri.seat.tablet_seat();
 
@@ -3099,7 +3102,7 @@ impl State {
                                     button: button_code,
                                     location,
                                 };
-                                let grab = ResizeGrab::new(start_data, window.clone());
+                                let grab = ResizeGrab::new(start_data, window.clone(), edges);
                                 pointer.set_grab(self, grab, serial, Focus::Clear);
                                 self.niri.cursor_manager.set_cursor_image(
                                     CursorImageStatus::Named(edges.cursor_icon()),
@@ -4091,6 +4094,10 @@ impl State {
     }
 
     fn on_gesture_pinch_begin<I: InputBackend>(&mut self, event: I::GesturePinchBeginEvent) {
+        if self.pinch_resize_begin(event.device().id(), event.fingers()) {
+            return;
+        }
+
         let serial = SERIAL_COUNTER.next_serial();
         let pointer = self.niri.seat.get_pointer().unwrap();
 
@@ -4109,6 +4116,10 @@ impl State {
     }
 
     fn on_gesture_pinch_update<I: InputBackend>(&mut self, event: I::GesturePinchUpdateEvent) {
+        if self.pinch_resize_update(&event.device().id(), event.scale()) {
+            return;
+        }
+
         let pointer = self.niri.seat.get_pointer().unwrap();
 
         if self.update_pointer_contents() {
@@ -4127,6 +4138,10 @@ impl State {
     }
 
     fn on_gesture_pinch_end<I: InputBackend>(&mut self, event: I::GesturePinchEndEvent) {
+        if self.pinch_resize_end(&event.device().id()) {
+            return;
+        }
+
         let serial = SERIAL_COUNTER.next_serial();
         let pointer = self.niri.seat.get_pointer().unwrap();
 
@@ -4145,6 +4160,8 @@ impl State {
     }
 
     fn on_gesture_hold_begin<I: InputBackend>(&mut self, event: I::GestureHoldBeginEvent) {
+        self.pinch_resize_hold_begin(&event.device().id(), event.fingers());
+
         let serial = SERIAL_COUNTER.next_serial();
         let pointer = self.niri.seat.get_pointer().unwrap();
 
@@ -4163,6 +4180,8 @@ impl State {
     }
 
     fn on_gesture_hold_end<I: InputBackend>(&mut self, event: I::GestureHoldEndEvent) {
+        self.pinch_resize_hold_end(&event.device().id(), event.cancelled());
+
         let serial = SERIAL_COUNTER.next_serial();
         let pointer = self.niri.seat.get_pointer().unwrap();
 

@@ -9,15 +9,23 @@ use smithay::input::SeatHandler;
 use smithay::utils::{IsAlive, Logical, Point};
 
 use crate::niri::State;
+use crate::utils::ResizeEdge;
 
 pub struct ResizeGrab {
     start_data: PointerGrabStartData<State>,
     window: Window,
+    edges: ResizeEdge,
+    changed_width: bool,
 }
 
 impl ResizeGrab {
-    pub fn new(start_data: PointerGrabStartData<State>, window: Window) -> Self {
-        Self { start_data, window }
+    pub fn new(start_data: PointerGrabStartData<State>, window: Window, edges: ResizeEdge) -> Self {
+        Self {
+            start_data,
+            window,
+            edges,
+            changed_width: false,
+        }
     }
 
     fn on_ungrab(&mut self, state: &mut State) {
@@ -47,8 +55,10 @@ impl PointerGrab<State> for ResizeGrab {
                 .layout
                 .interactive_resize_update(&self.window, delta);
             if ongoing {
+                self.changed_width = self.edges.intersects(ResizeEdge::LEFT_RIGHT) && delta.x != 0.;
                 return;
             }
+            self.changed_width = false;
         }
 
         // The resize is no longer ongoing.
@@ -75,7 +85,16 @@ impl PointerGrab<State> for ResizeGrab {
         handle.button(data, event);
 
         if handle.current_pressed().is_empty() {
-            // No more buttons are pressed, release the grab.
+            // No more buttons are pressed, commit the resize and release the grab.
+            if self.changed_width
+                && data
+                    .niri
+                    .layout
+                    .snap_maximize_if_wide(&self.window)
+                    .is_some()
+            {
+                data.niri.queue_redraw_all();
+            }
             handle.unset_grab(self, data, event.serial, event.time, true);
         }
     }

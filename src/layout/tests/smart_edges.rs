@@ -64,6 +64,97 @@ fn full_then_half(enabled: bool) -> Layout<TestWindow> {
 }
 
 #[test]
+fn width_action_snaps_at_95_percent_of_the_work_area() {
+    for smart in [false, true] {
+        let mut layout = check_ops_with_options(options(smart), [Op::AddOutput(1), add(1)]);
+        settle(&mut layout, &[1]);
+        let threshold = (layout.active_workspace().unwrap().working_area().size.w * 0.95) as i32;
+
+        layout.set_column_width(SizeChange::SetFixed(threshold - 1));
+        settle(&mut layout, &[1]);
+        assert!(!layout.is_smart_full_width(&1));
+        assert!(tile(&layout, 1).window().sizing_mode().is_normal());
+
+        layout.set_window_width(Some(&1), SizeChange::SetFixed(threshold));
+        settle(&mut layout, &[1]);
+        assert_eq!(layout.is_smart_full_width(&1), smart);
+        assert_eq!(tile(&layout, 1).window().sizing_mode().is_maximized(), !smart);
+    }
+}
+
+#[test]
+fn width_drag_stays_normal_until_snap_is_committed() {
+    let mut layout = check_ops_with_options(options(false), [Op::AddOutput(1), add(1)]);
+    settle(&mut layout, &[1]);
+    let original = tile(&layout, 1).window().size().w;
+    assert!(layout.interactive_resize_begin(1, ResizeEdge::RIGHT));
+    assert!(layout.interactive_resize_update(&1, Point::from((1250. - f64::from(original), 0.))));
+    assert!(tile(&layout, 1).window().pending_sizing_mode().is_normal());
+    assert_eq!(layout.snap_maximize_if_wide(&1), Some(false));
+    assert!(!layout.interactive_resize_update(&1, Point::from((1., 0.))));
+    settle(&mut layout, &[1]);
+    assert!(tile(&layout, 1).window().sizing_mode().is_maximized());
+}
+
+#[test]
+fn pinch_can_enter_and_leave_smart_full_width() {
+    let mut opts = options(true);
+    opts.layout.full_width_to_edges_top = Some(40.);
+    let mut layout = check_ops_with_options(
+        opts,
+        [
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams {
+                    rules: Some(ResolvedWindowRules {
+                        full_width_to_edges_top: Some(0.),
+                        ..Default::default()
+                    }),
+                    ..TestWindowParams::new(1)
+                },
+            },
+        ],
+    );
+    settle(&mut layout, &[1]);
+    let original = tile(&layout, 1).window().size();
+    assert!(!layout.is_smart_full_width(&1));
+    assert!(layout.set_smart_full_width(&1, true));
+    settle(&mut layout, &[1]);
+    assert!(layout.is_smart_full_width(&1));
+    assert!(tile(&layout, 1).window().sizing_mode().is_normal());
+    assert_eq!(tile(&layout, 1).smart_edges().unwrap().edges.size, Size::from((1280., 720.)));
+
+    assert!(layout.set_smart_full_width(&1, false));
+    settle(&mut layout, &[1]);
+    assert!(!layout.is_smart_full_width(&1));
+    assert!(tile(&layout, 1).smart_edges().is_none());
+    assert_eq!(tile(&layout, 1).window().size(), original);
+}
+
+#[test]
+fn pinch_smart_full_width_declines_disabled_or_floating_windows() {
+    for (enabled, is_floating) in [(false, false), (true, true)] {
+        let mut layout = check_ops_with_options(
+            options(enabled),
+            [
+                Op::AddOutput(1),
+                Op::AddWindow {
+                    params: TestWindowParams {
+                        is_floating,
+                        ..TestWindowParams::new(1)
+                    },
+                },
+            ],
+        );
+        assert!(!layout.set_smart_full_width(&1, true));
+        assert!(!layout.is_smart_full_width(&1));
+        layout.set_maximized(&1, true);
+        settle(&mut layout, &[1]);
+        assert!(tile(&layout, 1).window().sizing_mode().is_maximized());
+    }
+}
+
+#[test]
 fn focused_full_width_window_is_sized_to_edges_but_keeps_its_slot() {
     let layout = full_then_half(true);
     let tile = tile(&layout, 1);

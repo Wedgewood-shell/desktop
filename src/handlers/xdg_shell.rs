@@ -240,12 +240,12 @@ impl XdgShellHandler for State {
 
         match start_data {
             PointerOrTouchStartData::Pointer(start_data) => {
-                let grab = ResizeGrab::new(start_data, window);
+                let grab = ResizeGrab::new(start_data, window, edges);
                 pointer.set_grab(self, grab, serial, Focus::Clear);
             }
             PointerOrTouchStartData::Touch(start_data) => {
                 let touch = self.niri.seat.get_touch().unwrap();
-                let grab = TouchResizeGrab::new(start_data, window);
+                let grab = TouchResizeGrab::new(start_data, window, edges);
                 touch.set_grab(self, grab, serial);
             }
         }

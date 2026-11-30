@@ -22,6 +22,8 @@ You can customize the look of the window insertion preview in the [`insert-hint`
 
 You can resize windows by holding <kbd>Mod</kbd> and the right mouse button.
 
+When a manual width change reaches 95% of the usable screen width, the window snaps to smart full-width if eligible, or to normal maximize otherwise. A mouse or touchscreen resize snaps when you release it; width commands and touchpad pinches snap immediately. This does not affect the size of newly opened windows.
+
 #### Reset Window Height
 
 <sup>Since: 0.1.6</sup>
@@ -51,6 +53,16 @@ Move the view horizontally by holding <kbd>Mod</kbd> and the middle mouse button
 Switch workspaces by holding <kbd>Mod</kbd> and the middle mouse button (or the wheel) and dragging the mouse vertically.
 
 ### Touchpad
+
+#### Pinch to Resize
+
+Pinch with two fingers and your thumb to change the focused window's width without changing its height. Spread to widen, or pinch inward to narrow. The width snaps at half the usable screen width; keep pinching to move past the snap.
+
+Spread farther to expand the window. If the window is eligible for [`full-width-to-edges`](./Configuration:-Layout.md#full-width-to-edges), it uses the smart full-width layout. Otherwise, it enters niri's normal maximized state. Both can change the window's height. You can reverse direction without lifting your fingers to restore the window and keep narrowing it. No modifier key is needed.
+
+If you lift your thumb while two fingers stay down, resizing pauses. It resumes when the touchpad recognizes another three-finger pinch. Two-finger scrolling and app zoom still work during the pause.
+
+The gesture works with floating and tiled windows, within their normal layout and size constraints. It requires a touchpad that reports three-finger pinches. Two-finger pinch-to-zoom in apps is unchanged. See [`pinch-resize`](./Configuration:-Gestures.md#pinch-resize) to turn it off.
 
 #### Workspace Switch
 

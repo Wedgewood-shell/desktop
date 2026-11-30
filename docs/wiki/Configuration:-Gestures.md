@@ -28,6 +28,20 @@ gestures {
         // bottom-left
         // bottom-right
     }
+
+    pinch-resize {
+        // off
+    }
+}
+```
+
+### `pinch-resize`
+
+By default, an unmodified three-finger touchpad pinch changes the focused window's width, with a half-width snap and maximize at the end of a wide spread. To let apps receive those pinches instead, disable it:
+
+```kdl
+gestures {
+    pinch-resize { off; }
 }
 ```
 

@@ -3122,6 +3122,59 @@ fn interactive_resize_to_negative() {
 }
 
 #[test]
+fn interactive_resize_width_preserves_height_and_can_maximize() {
+    for is_floating in [false, true] {
+        let mut layout = check_ops([
+            Op::AddOutput(0),
+            Op::AddWindow {
+                params: TestWindowParams {
+                    is_floating,
+                    ..TestWindowParams::new(1)
+                },
+            },
+            Op::Communicate(1),
+        ]);
+        let original = layout.focus().unwrap().size();
+        let (initial, half, full) = layout.pinch_resize_widths(&1).unwrap();
+        assert_eq!(initial, f64::from(original.w));
+        assert!(half < full);
+        assert!(layout.interactive_resize_begin(1, ResizeEdge::RIGHT));
+
+        for width in [80, half.round() as i32, 240] {
+            assert!(layout.interactive_resize_width(&1, width));
+            Op::Communicate(1).apply(&mut layout);
+            let expected = Size::from((width, original.h));
+            assert_eq!(
+                layout.focus().unwrap().size(),
+                expected,
+                "floating={is_floating}"
+            );
+            layout.verify_invariants();
+        }
+
+        layout.interactive_resize_end(&1);
+        assert!(!layout.interactive_resize_width(&1, 80));
+
+        layout.set_maximized(&1, true);
+        Op::Communicate(1).apply(&mut layout);
+        assert!(layout.focus().unwrap().sizing_mode().is_maximized());
+        layout.verify_invariants();
+
+        layout.set_maximized(&1, false);
+        // A continuing pinch can use the pending restored geometry before the client commits it.
+        assert_eq!(layout.pinch_resize_widths(&1).unwrap().0, 240.);
+        assert!(layout.interactive_resize_begin(1, ResizeEdge::RIGHT));
+        assert!(layout.interactive_resize_width(&1, 180));
+        Op::Communicate(1).apply(&mut layout);
+        assert_eq!(layout.focus().unwrap().size(), Size::from((180, original.h)));
+        layout.interactive_resize_end(&1);
+        assert!(layout.focus().unwrap().sizing_mode().is_normal());
+        assert_eq!(layout.active_workspace().unwrap().floating_is_active(), is_floating);
+        layout.verify_invariants();
+    }
+}
+
+#[test]
 fn windows_on_other_workspaces_remain_activated() {
     let ops = [
         Op::AddOutput(3),

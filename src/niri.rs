@@ -376,6 +376,7 @@ pub struct Niri {
     pub tablet_cursor_location: Option<Point<f64, Logical>>,
     pub gesture_swipe_3f_cumulative: Option<(f64, f64)>,
     pub configured_swipe: Option<crate::input::configured_swipe::ConfiguredSwipe>,
+    pub(crate) pinch_resize: Option<crate::input::pinch_resize::PinchResize>,
     pub window_carry: Option<crate::input::configured_swipe::WindowCarry>,
     pub overview_scroll_swipe_gesture: ScrollSwipeGesture,
     pub vertical_wheel_tracker: ScrollTracker,
@@ -830,6 +831,7 @@ impl State {
         self.niri.popups.cleanup();
         self.refresh_popup_grab();
         self.update_keyboard_focus();
+        self.refresh_pinch_resize();
 
         // Should be called before refresh_layout() because that one will refresh other window
         // states and then send a pending configure.
@@ -2633,6 +2635,7 @@ impl Niri {
             tablet_cursor_location: None,
             gesture_swipe_3f_cumulative: None,
             configured_swipe: None,
+            pinch_resize: None,
             window_carry: None,
             overview_scroll_swipe_gesture: ScrollSwipeGesture::new(),
             vertical_wheel_tracker: ScrollTracker::new(120),
