@@ -54,6 +54,22 @@ Switch workspaces by holding <kbd>Mod</kbd> and the middle mouse button (or the 
 
 ### Touchpad
 
+#### Hot Edges
+
+With Wedgewood’s patched libinput, hold one finger for about a quarter of a second within 9 mm of a configured touchpad edge, then slide along it. The `volume` action raises the default output volume when sliding up or right, and lowers it when sliding down or left. Keep your finger at the end you slid toward to continue adjusting automatically. Lifting stops adjustment; touch the same edge again within 1.2 seconds to resume without another hold. The Wedgewood Quickshell island shows a faint highlight on contact, brightens it when the hold completes, and dims it during the grace period. Unbound edges and two-finger gestures keep their usual behavior.
+
+```kdl
+input {
+    touchpad {
+        hot-edges {
+            left "volume"
+        }
+    }
+}
+```
+
+You can bind `left`, `right`, `top`, or `bottom`. Remove the binding to disable it. Volume adjustment requires WirePlumber’s `wpctl`.
+
 #### Pinch to Resize
 
 Pinch with two fingers and your thumb to change the focused window's width without changing its height. Spread to widen, or pinch inward to narrow. The width snaps at half the usable screen width; keep pinching to move past the snap.

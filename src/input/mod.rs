@@ -60,6 +60,7 @@ use self::configured_swipe::SwipeBegin;
 pub mod backend_ext;
 pub mod cleaning_mode;
 pub mod configured_swipe;
+mod hot_edges;
 pub mod move_grab;
 pub mod pick_color_grab;
 pub mod pick_window_grab;
@@ -4848,6 +4849,7 @@ pub fn apply_libinput_settings(config: &niri_config::Input, device: &mut input::
     let is_touchpad = device.config_tap_finger_count() > 0;
     if is_touchpad {
         let c = &config.touchpad;
+        hot_edges::configure(device, c);
         let _ = device.config_send_events_set_mode(if c.off {
             input::SendEventsMode::DISABLED
         } else if c.disabled_on_external_mouse {

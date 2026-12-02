@@ -186,6 +186,8 @@ impl ScrollFactor {
 #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
 pub struct Touchpad {
     #[knuffel(child)]
+    pub hot_edges: Option<HotEdges>,
+    #[knuffel(child)]
     pub off: bool,
     #[knuffel(child)]
     pub tap: bool,
@@ -221,6 +223,34 @@ pub struct Touchpad {
     pub middle_emulation: bool,
     #[knuffel(child)]
     pub scroll_factor: Option<ScrollFactor>,
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
+pub struct HotEdges {
+    #[knuffel(child, unwrap(argument, str))]
+    pub left: Option<HotEdgeAction>,
+    #[knuffel(child, unwrap(argument, str))]
+    pub right: Option<HotEdgeAction>,
+    #[knuffel(child, unwrap(argument, str))]
+    pub top: Option<HotEdgeAction>,
+    #[knuffel(child, unwrap(argument, str))]
+    pub bottom: Option<HotEdgeAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HotEdgeAction {
+    Volume,
+}
+
+impl FromStr for HotEdgeAction {
+    type Err = miette::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "volume" => Ok(Self::Volume),
+            _ => Err(miette!("unknown hot-edge action: {value}")),
+        }
+    }
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
