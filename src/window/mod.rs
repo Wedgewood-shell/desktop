@@ -14,7 +14,7 @@ use smithay::wayland::shell::xdg::{
     SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceRoleAttributes,
 };
 
-use crate::utils::with_toplevel_role;
+use crate::utils::{get_credentials_for_surface, with_toplevel_role};
 
 pub mod mapped;
 pub use mapped::Mapped;
@@ -27,6 +27,73 @@ pub use unmapped::{InitialConfigureState, Unmapped};
 pub enum WindowRef<'a> {
     Unmapped(&'a Unmapped),
     Mapped(&'a Mapped),
+}
+
+/// Placement hints a client process received through its environment.
+///
+/// - `NIRI_WORKSPACE`: name of the workspace to open the window on.
+/// - `NIRI_FULLSCREEN`: whether to open the window fullscreen (`1`/`true`/`yes`/`on`, or
+///   `0`/`false`/`no`/`off`).
+///
+/// Read from `/proc/<pid>/environ` of the process that connected to niri, so this works for any
+/// app started like `NIRI_WORKSPACE=games NIRI_FULLSCREEN=1 my_game`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct EnvHints {
+    workspace: Option<String>,
+    fullscreen: Option<bool>,
+}
+
+impl EnvHints {
+    fn read(window: WindowRef) -> Self {
+        let pid = match window {
+            WindowRef::Mapped(mapped) => mapped.credentials().map(|c| c.pid),
+            WindowRef::Unmapped(unmapped) => {
+                get_credentials_for_surface(unmapped.toplevel().wl_surface()).map(|c| c.pid)
+            }
+        };
+        let Some(pid) = pid else {
+            return Self::default();
+        };
+
+        // Fails for dead processes and other users' processes, which is fine.
+        match std::fs::read(format!("/proc/{pid}/environ")) {
+            Ok(environ) => Self::parse(&environ),
+            Err(_) => Self::default(),
+        }
+    }
+
+    fn parse(environ: &[u8]) -> Self {
+        let mut rv = Self::default();
+
+        for var in environ.split(|&b| b == 0) {
+            let Some(eq) = var.iter().position(|&b| b == b'=') else {
+                continue;
+            };
+            let (key, value) = (&var[..eq], &var[eq + 1..]);
+            let Ok(value) = std::str::from_utf8(value) else {
+                continue;
+            };
+
+            match key {
+                b"NIRI_WORKSPACE" => {
+                    let value = value.trim();
+                    if !value.is_empty() {
+                        rv.workspace = Some(value.to_owned());
+                    }
+                }
+                b"NIRI_FULLSCREEN" => {
+                    rv.fullscreen = match value.trim().to_ascii_lowercase().as_str() {
+                        "1" | "true" | "yes" | "on" => Some(true),
+                        "0" | "false" | "no" | "off" => Some(false),
+                        _ => None,
+                    };
+                }
+                _ => (),
+            }
+        }
+
+        rv
+    }
 }
 
 /// Rules fully resolved for a window.
@@ -189,7 +256,12 @@ impl<'a> WindowRef<'a> {
 }
 
 impl ResolvedWindowRules {
-    pub fn compute(rules: &[WindowRule], window: WindowRef, is_at_startup: bool) -> Self {
+    pub fn compute(
+        rules: &[WindowRule],
+        window: WindowRef,
+        is_at_startup: bool,
+        env_hints: bool,
+    ) -> Self {
         let _span = tracy_client::span!("ResolvedWindowRules::compute");
 
         let mut resolved = ResolvedWindowRules::default();
@@ -334,6 +406,17 @@ impl ResolvedWindowRules {
             resolved.open_on_workspace = open_on_workspace.map(|x| x.to_owned());
         });
 
+        // Environment variable hints override window rules.
+        if env_hints {
+            let hints = EnvHints::read(window);
+            if let Some(workspace) = hints.workspace {
+                resolved.open_on_workspace = Some(workspace);
+            }
+            if let Some(fullscreen) = hints.fullscreen {
+                resolved.open_fullscreen = Some(fullscreen);
+            }
+        }
+
         resolved
     }
 
@@ -466,4 +549,35 @@ fn window_matches(window: WindowRef, role: &XdgToplevelSurfaceRoleAttributes, m:
     }
 
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_hints_parse() {
+        let hints = EnvHints::parse(b"A=b\0NIRI_WORKSPACE=games\0NIRI_FULLSCREEN=TRUE\0C=d");
+        assert_eq!(
+            hints,
+            EnvHints {
+                workspace: Some("games".to_owned()),
+                fullscreen: Some(true),
+            }
+        );
+
+        let hints = EnvHints::parse(b"NIRI_WORKSPACE=\0NIRI_FULLSCREEN=0\0");
+        assert_eq!(
+            hints,
+            EnvHints {
+                workspace: None,
+                fullscreen: Some(false),
+            }
+        );
+
+        assert_eq!(
+            EnvHints::parse(b"NIRI_FULLSCREEN=maybe\0NOEQUALS"),
+            EnvHints::default()
+        );
+    }
 }

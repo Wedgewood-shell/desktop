@@ -75,6 +75,7 @@ pub struct Config {
     pub spawn_sh_at_startup: Vec<SpawnShAtStartup>,
     pub layout: Layout,
     pub prefer_no_csd: bool,
+    pub disable_window_env_hints: bool,
     pub cursor: Cursor,
     pub screenshot_path: ScreenshotPath,
     pub clipboard: Clipboard,
@@ -251,6 +252,10 @@ where
 
                 "prefer-no-csd" => {
                     config.borrow_mut().prefer_no_csd = Flag::decode_node(node, ctx)?.0
+                }
+
+                "disable-window-env-hints" => {
+                    config.borrow_mut().disable_window_env_hints = Flag::decode_node(node, ctx)?.0
                 }
 
                 "screenshot-path" => {
@@ -1027,6 +1032,7 @@ mod tests {
                     numlock: false,
                 },
                 touchpad: Touchpad {
+                    hot_edges: None,
                     off: false,
                     tap: true,
                     dwt: true,
@@ -1516,6 +1522,7 @@ mod tests {
                 },
             },
             prefer_no_csd: true,
+            disable_window_env_hints: false,
             cursor: Cursor {
                 xcursor_theme: "breeze_cursors",
                 xcursor_size: 16,

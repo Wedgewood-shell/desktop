@@ -1041,6 +1041,7 @@ impl State {
             &config.window_rules,
             WindowRef::Unmapped(unmapped),
             self.niri.is_at_startup,
+            !config.disable_window_env_hints,
         );
 
         let Unmapped { window, state, .. } = unmapped;
@@ -1377,6 +1378,7 @@ impl State {
                 window_rules,
                 WindowRef::Unmapped(unmapped),
                 self.niri.is_at_startup,
+                !config.disable_window_env_hints,
             );
             if let InitialConfigureState::Configured { rules, .. } = &mut unmapped.state {
                 *rules = new_rules;
@@ -1386,7 +1388,11 @@ impl State {
             .layout
             .find_window_and_output_mut(toplevel.wl_surface())
         {
-            if mapped.recompute_window_rules(window_rules, self.niri.is_at_startup) {
+            if mapped.recompute_window_rules(
+                window_rules,
+                self.niri.is_at_startup,
+                !config.disable_window_env_hints,
+            ) {
                 drop(config);
                 let output = output.cloned();
                 let window = mapped.window.clone();

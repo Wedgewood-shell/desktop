@@ -116,6 +116,29 @@ With `prefer-no-csd` set, applications that negotiate server-side decorations th
 prefer-no-csd
 ```
 
+### `disable-window-env-hints`
+
+By default, niri reads two environment variables from the process that opened a window, and uses them to decide how the window opens:
+
+- `NIRI_WORKSPACE`: name of the workspace to open the window on.
+  The workspace needs to be a [named workspace](./Configuration:-Named-Workspaces.md).
+- `NIRI_FULLSCREEN`: `1`/`true`/`yes`/`on` to open the window fullscreen, `0`/`false`/`no`/`off` to prevent it.
+
+These override matching [window rules](./Configuration:-Window-Rules.md).
+
+```sh
+NIRI_WORKSPACE=games NIRI_FULLSCREEN=1 my_game
+```
+
+This only works if the window belongs to a process that has the variables in its environment.
+Apps that hand off to an already running instance (for example, Firefox), sandboxed apps (Flatpak), and X11 apps through xwayland-satellite won't see them.
+
+Set this flag to turn this off.
+
+```kdl
+disable-window-env-hints
+```
+
 ### `screenshot-path`
 
 Set the path where screenshots are saved.
