@@ -2573,6 +2573,13 @@ impl State {
                 }
             });
 
+            // Exclusive mode: confine the pointer to the focused window, unless the client has its
+            // own constraint.
+            if pointer_confined.is_none() && !pointer_locked && self.is_pointer_exclusive(&under.0)
+            {
+                pointer_confined = Some((under.clone(), None));
+            }
+
             // If the pointer is locked, only send relative motion.
             if pointer_locked {
                 pointer.relative_motion(
@@ -2764,6 +2771,23 @@ impl State {
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.
         self.niri.queue_redraw_all();
+    }
+
+    /// Returns whether `surface` belongs to the focused window, which has exclusive mode on.
+    fn is_pointer_exclusive(&self, surface: &WlSurface) -> bool {
+        if self.niri.layout.is_overview_open() {
+            return false;
+        }
+
+        let Some(mapped) = self.niri.layout.focus() else {
+            return false;
+        };
+        if !mapped.rules().exclusive {
+            return false;
+        }
+
+        let root = self.niri.find_root_shell_surface(surface);
+        mapped.toplevel().wl_surface() == &root
     }
 
     fn on_pointer_motion_absolute<I: InputBackend>(

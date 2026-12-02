@@ -124,10 +124,17 @@ By default, niri reads two environment variables from the process that opened a 
   The workspace needs to be a [named workspace](./Configuration:-Named-Workspaces.md).
 - `NIRI_FULLSCREEN`: `1`/`true`/`yes`/`on` to open the window fullscreen, `0`/`false`/`no`/`off` to prevent it.
 
+- `NIRI_EXCLUSIVE`: `1`/`true`/`yes`/`on` for exclusive mode.
+  The window opens fullscreen, and while it is focused the pointer cannot leave it.
+  Unlike a client-requested pointer lock, the pointer still moves normally inside the window.
+  Keyboard binds keep working, so you can always switch to another window.
+  If the client requests its own pointer constraint, that one is used instead.
+  Only applies to relative pointers (mice and touchpads), not tablets or absolute devices.
+
 These override matching [window rules](./Configuration:-Window-Rules.md).
 
 ```sh
-NIRI_WORKSPACE=games NIRI_FULLSCREEN=1 my_game
+NIRI_WORKSPACE=games NIRI_EXCLUSIVE=1 my_game
 ```
 
 This only works if the window belongs to a process that has the variables in its environment.

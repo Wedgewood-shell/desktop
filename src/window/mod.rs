@@ -29,9 +29,19 @@ pub enum WindowRef<'a> {
     Mapped(&'a Mapped),
 }
 
+fn parse_bool(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
 /// Placement hints a client process received through its environment.
 ///
 /// - `NIRI_WORKSPACE`: name of the workspace to open the window on.
+/// - `NIRI_EXCLUSIVE`: `1`/`true`/`yes`/`on` to open the window fullscreen and keep the pointer
+///   confined to it while it is focused (for games, VMs, and so on).
 /// - `NIRI_FULLSCREEN`: whether to open the window fullscreen (`1`/`true`/`yes`/`on`, or
 ///   `0`/`false`/`no`/`off`).
 ///
@@ -41,6 +51,7 @@ pub enum WindowRef<'a> {
 struct EnvHints {
     workspace: Option<String>,
     fullscreen: Option<bool>,
+    exclusive: bool,
 }
 
 impl EnvHints {
@@ -81,13 +92,8 @@ impl EnvHints {
                         rv.workspace = Some(value.to_owned());
                     }
                 }
-                b"NIRI_FULLSCREEN" => {
-                    rv.fullscreen = match value.trim().to_ascii_lowercase().as_str() {
-                        "1" | "true" | "yes" | "on" => Some(true),
-                        "0" | "false" | "no" | "off" => Some(false),
-                        _ => None,
-                    };
-                }
+                b"NIRI_FULLSCREEN" => rv.fullscreen = parse_bool(value),
+                b"NIRI_EXCLUSIVE" => rv.exclusive = parse_bool(value) == Some(true),
                 _ => (),
             }
         }
@@ -99,6 +105,11 @@ impl EnvHints {
 /// Rules fully resolved for a window.
 #[derive(Debug, Default, PartialEq, Clone)]
 pub struct ResolvedWindowRules {
+    /// Whether the pointer should be confined to this window while it is focused.
+    ///
+    /// Set by the `NIRI_EXCLUSIVE` environment variable.
+    pub exclusive: bool,
+
     /// Default width for this window.
     ///
     /// - `None`: unset (global default should be used).
@@ -415,6 +426,10 @@ impl ResolvedWindowRules {
             if let Some(fullscreen) = hints.fullscreen {
                 resolved.open_fullscreen = Some(fullscreen);
             }
+            if hints.exclusive {
+                resolved.exclusive = true;
+                resolved.open_fullscreen = Some(true);
+            }
         }
 
         resolved
@@ -563,6 +578,7 @@ mod tests {
             EnvHints {
                 workspace: Some("games".to_owned()),
                 fullscreen: Some(true),
+                exclusive: false,
             }
         );
 
@@ -572,8 +588,12 @@ mod tests {
             EnvHints {
                 workspace: None,
                 fullscreen: Some(false),
+                exclusive: false,
             }
         );
+
+        assert!(EnvHints::parse(b"NIRI_EXCLUSIVE=1\0").exclusive);
+        assert!(!EnvHints::parse(b"NIRI_EXCLUSIVE=0\0").exclusive);
 
         assert_eq!(
             EnvHints::parse(b"NIRI_FULLSCREEN=maybe\0NOEQUALS"),
