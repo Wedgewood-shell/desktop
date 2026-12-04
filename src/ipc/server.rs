@@ -353,6 +353,36 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             let windows = state.windows.windows.values().cloned().collect();
             Response::Windows(windows)
         }
+        Request::SetWindowExclusive {
+            id,
+            exclusive,
+            fullscreen,
+        } => {
+            let (tx, rx) = async_channel::bounded(1);
+            ctx.event_loop.insert_idle(move |state| {
+                let window = state
+                    .niri
+                    .layout
+                    .workspaces_mut()
+                    .find_map(|ws| ws.windows_mut().find(|w| w.id().get() == id));
+                let found = if let Some(window) = window {
+                    window.launcher_exclusive = exclusive;
+                    if fullscreen {
+                        let window = window.window.clone();
+                        state.niri.layout.set_fullscreen(&window, true);
+                        state.niri.queue_redraw_all();
+                    }
+                    true
+                } else {
+                    false
+                };
+                let _ = tx.send_blocking(found);
+            });
+            if !rx.recv().await.unwrap_or(false) {
+                return Err(format!("no mapped window with ID {id}"));
+            }
+            Response::Handled
+        }
         Request::Layers => {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {
@@ -603,6 +633,7 @@ fn make_ipc_window(
         workspace_id: workspace_id.map(|id| id.get()),
         is_focused: mapped.is_focused(),
         is_floating: mapped.is_floating(),
+        is_exclusive: mapped.is_exclusive(),
         is_urgent: mapped.is_urgent(),
         layout,
         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
@@ -901,8 +932,9 @@ impl State {
             };
 
             let workspace_id = ws_id.map(|id| id.get());
-            let mut changed =
-                ipc_win.workspace_id != workspace_id || ipc_win.is_floating != mapped.is_floating();
+            let mut changed = ipc_win.workspace_id != workspace_id
+                || ipc_win.is_floating != mapped.is_floating()
+                || ipc_win.is_exclusive != mapped.is_exclusive();
 
             changed |= with_toplevel_role(mapped.toplevel(), |role| {
                 ipc_win.title != role.title || ipc_win.app_id != role.app_id

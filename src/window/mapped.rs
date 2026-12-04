@@ -63,6 +63,9 @@ pub struct Mapped {
     /// Up-to-date rules.
     rules: ResolvedWindowRules,
 
+    /// Exclusive input requested by a launcher after the window was mapped.
+    pub launcher_exclusive: bool,
+
     /// Cursor position to place the window at when it first opens floating, for a float-spawn
     /// rule. Taken by the first floating placement.
     spawn_cursor: Cell<Option<Point<f64, Logical>>>,
@@ -281,6 +284,10 @@ impl Mapped {
         self.spawn_cursor.set(Some(cursor));
     }
 
+    pub fn is_exclusive(&self) -> bool {
+        self.launcher_exclusive || self.rules.exclusive
+    }
+
     pub fn new(window: Window, rules: ResolvedWindowRules, hook: HookId, config: &Config) -> Self {
         let surface = window.wl_surface().expect("no X11 support");
         let credentials = get_credentials_for_surface(&surface);
@@ -290,6 +297,7 @@ impl Mapped {
             credentials,
             pre_commit_hook: hook,
             rules,
+            launcher_exclusive: false,
             spawn_cursor: Cell::new(None),
             need_to_recompute_rules: false,
             needs_configure: false,

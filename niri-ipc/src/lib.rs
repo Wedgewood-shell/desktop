@@ -73,6 +73,18 @@ pub enum Request {
     Workspaces,
     /// Request information about open windows.
     Windows,
+    /// Enable or clear launcher-requested exclusive input for a mapped window.
+    ///
+    /// This does not override an exclusive window rule or environment hint.
+    SetWindowExclusive {
+        /// The mapped window ID.
+        id: u64,
+        /// Whether the launcher requests exclusive input.
+        exclusive: bool,
+        /// Also enter fullscreen. False leaves the window’s fullscreen state unchanged.
+        #[serde(default)]
+        fullscreen: bool,
+    },
     /// Request information about layer-shell surfaces.
     Layers,
     /// Request information about the configured keyboard layouts.
@@ -1361,6 +1373,9 @@ pub struct Window {
     ///
     /// If the window isn't floating then it is in the tiling layout.
     pub is_floating: bool,
+    /// Whether this window requested exclusive input, e.g. through `NIRI_EXCLUSIVE=1`.
+    #[serde(default)]
+    pub is_exclusive: bool,
     /// Whether this window requests your attention.
     pub is_urgent: bool,
     /// Position- and size-related properties of the window.

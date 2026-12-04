@@ -107,7 +107,7 @@ impl EnvHints {
 pub struct ResolvedWindowRules {
     /// Whether the pointer should be confined to this window while it is focused.
     ///
-    /// Set by the `NIRI_EXCLUSIVE` environment variable.
+    /// Set by the `confine-pointer` rule or the `NIRI_EXCLUSIVE` environment variable.
     pub exclusive: bool,
 
     /// Default width for this window.
@@ -355,6 +355,10 @@ impl ResolvedWindowRules {
 
                 if let Some(x) = rule.on_xdg_activate {
                     resolved.on_xdg_activate = Some(x);
+                }
+
+                if let Some(x) = rule.confine_pointer {
+                    resolved.exclusive = x;
                 }
 
                 if let Some(x) = rule.min_width {

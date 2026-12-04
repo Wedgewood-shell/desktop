@@ -929,6 +929,7 @@ mod tests {
                 open-on-output "eDP-1"
                 open-maximized true
                 open-fullscreen false
+                confine-pointer true
                 open-floating false
                 open-focused true
                 default-window-height { fixed 500; }
@@ -1846,6 +1847,9 @@ mod tests {
                     ),
                     on_xdg_activate: Some(
                         Ignore,
+                    ),
+                    confine_pointer: Some(
+                        true,
                     ),
                     min_width: None,
                     min_height: None,

@@ -478,6 +478,19 @@ window-rule {
 }
 ```
 
+#### `confine-pointer`
+
+Confine the mouse pointer to a matching window while it is focused and the pointer is over it. The rule also works for X11 windows through xwayland-satellite and does not change fullscreen state. Client-requested pointer constraints take precedence.
+
+```kdl
+window-rule {
+    match app-id=r#"^SUPERHOT\.x86_64$"#
+    confine-pointer true
+}
+```
+
+Set it to `false` to override an earlier matching `confine-pointer` rule. The `NIRI_EXCLUSIVE=1` environment hint, when enabled and available, still forces confinement.
+
 #### `open-floating`
 
 <sup>Since: 25.01</sup>

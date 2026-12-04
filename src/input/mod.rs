@@ -2782,7 +2782,7 @@ impl State {
         let Some(mapped) = self.niri.layout.focus() else {
             return false;
         };
-        if !mapped.rules().exclusive {
+        if !mapped.is_exclusive() {
             return false;
         }
 
