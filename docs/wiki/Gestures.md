@@ -56,7 +56,7 @@ Switch workspaces by holding <kbd>Mod</kbd> and the middle mouse button (or the 
 
 #### Hot Edges
 
-With Wedgewood’s patched libinput, hold one finger for about a quarter of a second within 9 mm of a configured touchpad edge, then slide along it. The `volume` action raises the default output volume when sliding up or right, and lowers it when sliding down or left. Keep your finger at the end you slid toward to continue adjusting automatically. Lifting stops adjustment; touch the same edge again within 1.2 seconds to resume without another hold. The Wedgewood Quickshell island shows a faint highlight on contact, brightens it when the hold completes, and dims it during the grace period. Unbound edges and two-finger gestures keep their usual behavior.
+With Wedgewood’s patched libinput, hold one finger for about a quarter of a second within 9 mm of a configured touchpad edge, then slide along it. The `volume` action anchors the current output volume to your starting position. Slide up or right toward 100%, or down or left toward 0%; each direction uses the distance remaining to that end of the edge. Lifting stops adjustment; touch the same edge again within 1.2 seconds to resume at the current volume without another hold. The Wedgewood Quickshell island shows a faint highlight on contact, brightens it when the hold completes, and dims it during the grace period. Unbound edges and two-finger gestures keep their usual behavior.
 
 ```kdl
 input {
