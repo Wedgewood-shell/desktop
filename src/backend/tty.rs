@@ -154,6 +154,106 @@ pub struct CrtcInfo {
 }
 
 impl OutputDevice {
+    // Use a compositor-generated frame, never retain the greeter's client buffers:
+    // another DRM master can read the retained scanout back.
+    fn retain_handoff_frame(&mut self) -> anyhow::Result<()> {
+        use smithay::reexports::drm::buffer::Buffer;
+        use smithay::reexports::rustix::ioctl::{ioctl, opcode, Opcode, Updater};
+
+        #[repr(C)]
+        struct CloseFb {
+            id: u32,
+            pad: u32,
+        }
+
+        ensure!(self.drm.is_atomic(), "handoff needs atomic KMS");
+        let mut req = AtomicModeReq::new();
+        let mut buffers = Vec::new();
+        let result = (|| -> anyhow::Result<()> {
+            for plane in self.drm.plane_handles()? {
+                let info = self.drm.get_plane(plane)?;
+                let Some(crtc) = info.crtc() else { continue };
+                if !self.surfaces.contains_key(&crtc) {
+                    continue;
+                }
+                let (fb_id, _, _) =
+                    find_drm_property(&self.drm, plane, "FB_ID").context("missing FB_ID")?;
+                let (_, kind, value) =
+                    find_drm_property(&self.drm, plane, "type").context("missing plane type")?;
+                if !matches!(kind.value_type().convert_value(value),
+                    property::Value::Enum(Some(v)) if v.value() == PlaneType::Primary as u64)
+                {
+                    let (crtc_id, _, _) = find_drm_property(&self.drm, plane, "CRTC_ID")
+                        .context("missing CRTC_ID")?;
+                    req.add_property(plane, crtc_id, property::Value::CRTC(None));
+                    req.add_property(plane, fb_id, property::Value::Framebuffer(None));
+                    continue;
+                }
+                let (width, height) = self
+                    .drm
+                    .get_crtc(crtc)?
+                    .mode()
+                    .context("no active display mode")?
+                    .size();
+                let buffer = self.drm.create_dumb_buffer(
+                    (u32::from(width), u32::from(height)),
+                    Fourcc::Xrgb8888,
+                    32,
+                )?;
+                let stride = buffer.pitch() as usize;
+                let fb = match self.drm.add_framebuffer(&buffer, 24, 32) {
+                    Ok(fb) => fb,
+                    Err(err) => {
+                        let _ = self.drm.destroy_dumb_buffer(buffer);
+                        return Err(err.into());
+                    }
+                };
+                buffers.push((buffer, fb));
+                let (buffer, _) = buffers.last_mut().unwrap();
+                let mut mapping = self.drm.map_dumb_buffer(buffer)?;
+                mapping.fill(0);
+                for (y, row) in mapping
+                    .chunks_exact_mut(stride)
+                    .take(usize::from(height))
+                    .enumerate()
+                {
+                    let t = y as u32 * 255 / u32::from(height);
+                    let pixel = ((15 + t * 30 / 255) << 16)
+                        | ((20 + t * 35 / 255) << 8)
+                        | (40 + t * 41 / 255);
+                    for target in row.chunks_exact_mut(4).take(usize::from(width)) {
+                        target.copy_from_slice(&pixel.to_ne_bytes());
+                    }
+                }
+                req.add_property(plane, fb_id, property::Value::Framebuffer(Some(fb)));
+            }
+            ensure!(!buffers.is_empty(), "no active scanout to hand off");
+            // An atomic commit without ALLOW_MODESET refuses anything that would blank the panel.
+            self.drm.atomic_commit(AtomicCommitFlags::empty(), req)?;
+            for (_, fb) in &buffers {
+                let mut arg = CloseFb {
+                    id: (*fb).into(),
+                    pad: 0,
+                };
+                const CLOSEFB: Opcode = opcode::read_write::<CloseFb>(b'd', 0xd0);
+                // SAFETY: CLOSEFB is Linux DRM_IOWR with the exact two-u32 layout above.
+                // The descriptor is the current DRM master and this framebuffer belongs to it.
+                unsafe { ioctl(&self.drm, Updater::<CLOSEFB, _>::new(&mut arg)) }?;
+            }
+            Ok(())
+        })();
+        for (buffer, fb) in buffers {
+            if result.is_err() {
+                let _ = self.drm.destroy_framebuffer(fb);
+            }
+            let _ = self.drm.destroy_dumb_buffer(buffer);
+        }
+        result?;
+        // Suppress Smithay's normal DRM restoration on drop, which would undo the handoff.
+        self.drm.pause();
+        Ok(())
+    }
+
     pub fn lease_request(
         &self,
         request: DrmLeaseRequest,
@@ -408,6 +508,19 @@ struct ConnectorProperties<'a> {
 }
 
 impl Tty {
+    pub fn retain_login_handoff(&mut self) {
+        for device in self
+            .devices
+            .values_mut()
+            .filter(|device| !device.surfaces.is_empty())
+        {
+            match device.retain_handoff_frame() {
+                Ok(()) => info!("login handoff: retained compositor-generated scanout"),
+                Err(err) => warn!("login handoff: falling back to normal DRM teardown: {err:#}"),
+            }
+        }
+    }
+
     pub fn new(
         config: Rc<RefCell<Config>>,
         event_loop: LoopHandle<'static, State>,

@@ -270,6 +270,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .run(None, &mut state, |state| state.refresh_and_flush_clients())
         .unwrap();
 
+    // Opt-in for a dedicated login compositor only, not desktop logout.
+    if !cli.session && env::var_os("NIRI_RETAIN_LOGIN_SCANOUT").as_deref() == Some("1".as_ref()) {
+        if let niri::backend::Backend::Tty(tty) = &mut state.backend {
+            tty.retain_login_handoff();
+        }
+    }
+
     Ok(())
 }
 
