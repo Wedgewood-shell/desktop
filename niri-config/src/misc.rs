@@ -8,6 +8,13 @@ pub struct SpawnAtStartup {
     pub command: Vec<String>,
 }
 
+/// Lock the session before every sleep, spawning this lock client.
+#[derive(knuffel::Decode, Debug, Clone, PartialEq, Eq)]
+pub struct LockBeforeSleep {
+    #[knuffel(arguments)]
+    pub command: Vec<String>,
+}
+
 #[derive(knuffel::Decode, Debug, Clone, PartialEq, Eq)]
 pub struct SpawnShAtStartup {
     #[knuffel(argument)]

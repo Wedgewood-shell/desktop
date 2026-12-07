@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -114,7 +115,7 @@ use wayland_server::protocol::wl_output::WlOutput;
 
 #[cfg(feature = "dbus")]
 use crate::a11y::A11y;
-use crate::animation::Clock;
+use crate::animation::{Animation, Clock};
 use crate::render_helpers::offscreen::OffscreenRenderElement;
 use crate::backend::tty::SurfaceDmabufFeedback;
 use crate::backend::{Backend, Headless, RenderResult, Tty, Winit};
@@ -171,11 +172,11 @@ use crate::ui::config_error_notification::ConfigErrorNotification;
 use crate::ui::exit_confirm_dialog::{ExitConfirmDialog, ExitConfirmDialogRenderElement};
 use crate::ui::hotkey_overlay::HotkeyOverlay;
 use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
-use crate::ui::lock_transition::LockTransition;
+use crate::ui::lock_transition::{self, LockTransition};
 use crate::ui::screen_transition::{self, ScreenTransition};
 use crate::ui::screenshot_ui::{OutputScreenshot, ScreenshotUi, ScreenshotUiRenderElement};
 use crate::utils::scale::{closest_representable_scale, guess_monitor_scale};
-use crate::utils::spawning::{CHILD_DISPLAY, CHILD_ENV};
+use crate::utils::spawning::{spawn, CHILD_DISPLAY, CHILD_ENV};
 use crate::utils::vblank_throttle::VBlankThrottle;
 use crate::utils::watcher::Watcher;
 use crate::utils::xwayland::satellite::Satellite;
@@ -268,6 +269,11 @@ pub struct Niri {
     /// Libinput guarantees that the lid switch starts in open state, and if it was closed during
     /// startup, libinput will immediately send a closed event.
     pub is_lid_closed: bool,
+
+    /// Held while awake with `lock-before-sleep`; sleep waits for it to be dropped.
+    pub sleep_inhibitor: Option<OwnedFd>,
+    /// Locking before sleep, until waking.
+    pub sleep_lock: Option<SleepLock>,
 
     pub devices: HashSet<input::Device>,
     pub tablets: HashMap<input::Device, TabletData>,
@@ -501,6 +507,8 @@ pub struct OutputState {
     pub lock_render_state: LockRenderState,
     pub lock_surface: Option<LockSurface>,
     pub lock_color_buffer: SolidColorBuffer,
+    /// Fades to black before sleep.
+    pub sleep_veil_buffer: SolidColorBuffer,
     screen_transition: Option<ScreenTransition>,
     /// Live desktop zoom-and-fade while locking or unlocking.
     lock_transition: Option<LockTransition>,
@@ -573,8 +581,23 @@ pub enum LockState {
     },
     Locking(SessionLocker),
     Locked(ExtSessionLockV1),
-    /// Started locked at boot; no lock client has connected yet.
+    /// Locked by niri itself (at boot, or before sleep); no lock client has connected yet.
     StartupLocked,
+}
+
+/// Locking the session before sleep (`lock-before-sleep`), from `PrepareForSleep` until waking.
+pub struct SleepLock {
+    /// The lid was closed: lock at once and skip the animations, which nobody would see.
+    instant: bool,
+    /// Fades the screen to black alongside the lock transition; starts with it.
+    fade: Option<Animation>,
+    /// Whether a frame at full black was rendered.
+    faded_out: Cell<bool>,
+    /// The lock screen of a lock started for this sleep is not shown until waking.
+    hide_lock_surface: bool,
+    /// The lock client had its time; niri locked by itself if it had not.
+    deadline_passed: bool,
+    timers: Vec<RegistrationToken>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -2283,10 +2306,15 @@ impl State {
 
     #[cfg(feature = "dbus")]
     pub fn on_login1_msg(&mut self, msg: Login1ToNiri) {
-        let Login1ToNiri::LidClosedChanged(is_closed) = msg;
-
-        trace!("login1 lid {}", if is_closed { "closed" } else { "opened" });
-        self.set_lid_closed(is_closed);
+        match msg {
+            Login1ToNiri::LidClosedChanged(is_closed) => {
+                trace!("login1 lid {}", if is_closed { "closed" } else { "opened" });
+                self.set_lid_closed(is_closed);
+            }
+            Login1ToNiri::SleepInhibitor(fd) => self.niri.sleep_inhibitor = Some(fd),
+            Login1ToNiri::PrepareForSleep(true) => self.niri.prepare_for_sleep(),
+            Login1ToNiri::PrepareForSleep(false) => self.niri.woke_up(),
+        }
     }
 
     #[cfg(feature = "dbus")]
@@ -2598,6 +2626,8 @@ impl Niri {
             blocker_cleared_rx,
             monitors_active: true,
             is_lid_closed: false,
+            sleep_inhibitor: None,
+            sleep_lock: None,
 
             devices: HashSet::new(),
             tablets: HashMap::new(),
@@ -2969,6 +2999,7 @@ impl Niri {
             lock_render_state,
             lock_surface: None,
             lock_color_buffer: SolidColorBuffer::new(size, CLEAR_COLOR_LOCKED),
+            sleep_veil_buffer: SolidColorBuffer::new(size, [0., 0., 0., 1.]),
             screen_transition: None,
             lock_transition: None,
             debug_damage_tracker: OutputDamageTracker::from_output(&output),
@@ -3093,6 +3124,7 @@ impl Niri {
             state.backdrop_buffer.resize(output_size);
 
             state.lock_color_buffer.resize(output_size);
+            state.sleep_veil_buffer.resize(output_size);
             if let Some(lock_surface) = &state.lock_surface {
                 configure_lock_surface(lock_surface, output);
             }
@@ -4331,6 +4363,24 @@ impl Niri {
             push
         };
 
+        // Before sleep, the screen fades to black over everything.
+        if let Some(fade) = self.sleep_lock.as_ref().and_then(|s| s.fade.as_ref().map(|f| (s, f))) {
+            let (sleep, fade) = fade;
+            let alpha = fade.clamped_value().clamp(0., 1.) as f32;
+            if alpha >= 1. {
+                sleep.faded_out.set(true);
+            }
+            push(
+                SolidColorRenderElement::from_buffer(
+                    &state.sleep_veil_buffer,
+                    (0., 0.),
+                    alpha,
+                    Kind::Unspecified,
+                )
+                .into(),
+            );
+        }
+
         // The pointer goes on the top, except in cleaning mode, where the screen is just the
         // prompt on black and the pointer cannot move anyway.
         if include_pointer
@@ -4383,6 +4433,10 @@ impl Niri {
         alpha: f32,
         push: &mut dyn FnMut(OutputRenderElements<R>),
     ) {
+        // A lock started for sleep shows only the wallpaper until waking.
+        if self.sleep_lock.as_ref().is_some_and(|s| s.hide_lock_surface) {
+            return;
+        }
         let state = self.output_state.get(output).unwrap();
         let output_scale = Scale::from(output.current_scale().fractional_scale());
         if let Some(surface) = state.lock_surface.as_ref() {
@@ -4876,6 +4930,10 @@ impl Niri {
             state.unfinished_animations_remain |= self.window_mru_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= state.screen_transition.is_some();
             state.unfinished_animations_remain |= state.lock_transition.is_some();
+            state.unfinished_animations_remain |= self
+                .sleep_lock
+                .as_ref()
+                .is_some_and(|s| s.fade.as_ref().is_some_and(|f| !f.is_done()));
 
             // Also keep redrawing if the current cursor is animated.
             state.unfinished_animations_remain |= self
@@ -4948,6 +5006,7 @@ impl Niri {
             }
             lock_state => self.lock_state = lock_state,
         }
+        self.refresh_sleep_lock();
 
         self.refresh_on_demand_vrr(backend, output);
 
@@ -6107,6 +6166,184 @@ impl Niri {
         Ok(())
     }
 
+    /// Locks right away, without waiting for a lock client: niri holds the lock until one
+    /// takes over. With `instant`, the lock transition is skipped.
+    fn lock_now(&mut self, instant: bool) {
+        match self.lock_state {
+            LockState::Unlocked => {
+                info!("locking session before sleep");
+                self.screenshot_ui.close();
+                self.cursor_manager
+                    .set_cursor_image(CursorImageStatus::default_named());
+                self.cancel_mru();
+                self.lock_state = LockState::StartupLocked;
+                if !instant && self.monitors_active {
+                    for state in self.output_state.values_mut() {
+                        state.lock_transition =
+                            Some(LockTransition::new(self.clock.clone(), false));
+                    }
+                }
+            }
+            LockState::WaitingForSurfaces { .. } => self.continue_to_locking(),
+            _ => (),
+        }
+        if instant {
+            for state in self.output_state.values_mut() {
+                state.lock_transition = None;
+            }
+        }
+        self.queue_redraw_all();
+    }
+
+    fn spawn_sleep_lock_client(&self, reason: &str) {
+        let config = self.config.borrow();
+        let Some(lock) = &config.lock_before_sleep else {
+            return;
+        };
+        // Tell the lock client why it was started, e.g. to skip its own animations.
+        let mut command = vec![
+            String::from("sh"),
+            String::from("-c"),
+            String::from("NIRI_LOCK_REASON=\"$0\" exec \"$@\""),
+            String::from(reason),
+        ];
+        command.extend(lock.command.iter().cloned());
+        spawn(command, None);
+    }
+
+    pub fn prepare_for_sleep(&mut self) {
+        if self.config.borrow().lock_before_sleep.is_none() {
+            self.sleep_inhibitor = None;
+            return;
+        }
+        self.cancel_sleep_lock();
+
+        let instant = self.is_lid_closed;
+        let has_client = match &self.lock_state {
+            LockState::Locked(lock) => lock.is_alive(),
+            LockState::WaitingForSurfaces { .. } | LockState::Locking(_) => true,
+            _ => false,
+        };
+        info!(
+            "preparing for sleep: locking {}",
+            if instant { "at once (lid closed)" } else { "with a fade to black" }
+        );
+
+        if !has_client {
+            self.spawn_sleep_lock_client(if instant { "lid-sleep" } else { "sleep" });
+        }
+
+        // Give the lock client time to lock (and so switch the wallpaper with the transition)
+        // before niri locks by itself; and never hold up sleep for long.
+        let deadline = self
+            .event_loop
+            .insert_source(
+                Timer::from_duration(Duration::from_millis(1500)),
+                |_, _, state| {
+                    let niri = &mut state.niri;
+                    if let Some(sleep) = &mut niri.sleep_lock {
+                        if !matches!(niri.lock_state, LockState::Locked(_)) {
+                            warn!("the lock client did not lock in time before sleep");
+                        }
+                        sleep.deadline_passed = true;
+                        let instant = sleep.instant;
+                        niri.lock_now(instant);
+                        niri.refresh_sleep_lock();
+                    }
+                    TimeoutAction::Drop
+                },
+            )
+            .unwrap();
+        let give_up = self
+            .event_loop
+            .insert_source(
+                Timer::from_duration(Duration::from_millis(4000)),
+                |_, _, state| {
+                    if state.niri.sleep_inhibitor.take().is_some() {
+                        warn!("not ready to sleep in time, letting the system sleep anyway");
+                    }
+                    TimeoutAction::Drop
+                },
+            )
+            .unwrap();
+
+        self.sleep_lock = Some(SleepLock {
+            instant,
+            fade: None,
+            faded_out: Cell::new(false),
+            hide_lock_surface: !has_client && !self.is_locked(),
+            deadline_passed: false,
+            timers: vec![deadline, give_up],
+        });
+
+        if instant {
+            // Lock in this very frame; the lock client takes over from niri.
+            self.lock_now(true);
+        }
+        self.refresh_sleep_lock();
+    }
+
+    fn cancel_sleep_lock(&mut self) {
+        if let Some(sleep) = self.sleep_lock.take() {
+            for timer in sleep.timers {
+                self.event_loop.remove(timer);
+            }
+        }
+    }
+
+    pub fn woke_up(&mut self) {
+        if self.sleep_lock.is_none() {
+            return;
+        }
+        info!("woke up, showing the lock screen");
+        self.cancel_sleep_lock();
+        self.sleep_inhibitor = None;
+        if matches!(self.lock_state, LockState::StartupLocked) {
+            // Nothing took over niri's lock before sleep; try the lock client again.
+            self.spawn_sleep_lock_client("wake");
+        }
+        self.queue_redraw_all();
+    }
+
+    /// Lets the system sleep once the session is locked, every output shows it, and the fade
+    /// to black has finished.
+    fn refresh_sleep_lock(&mut self) {
+        let Some(sleep) = &mut self.sleep_lock else {
+            return;
+        };
+
+        // The fade to black starts with the lock transition.
+        if sleep.fade.is_none()
+            && !sleep.instant
+            && matches!(
+                self.lock_state,
+                LockState::Locking(_) | LockState::Locked(_) | LockState::StartupLocked
+            )
+        {
+            sleep.fade = Some(lock_transition::sleep_fade(self.clock.clone()));
+            self.queue_redraw_all();
+            return;
+        }
+
+        if self.sleep_inhibitor.is_none() {
+            return;
+        }
+        let locked = match self.lock_state {
+            LockState::Locked(_) => true,
+            LockState::StartupLocked => sleep.deadline_passed,
+            _ => false,
+        };
+        let all_locked = self
+            .output_state
+            .values()
+            .all(|state| state.lock_render_state == LockRenderState::Locked);
+        let faded_out = sleep.instant || sleep.faded_out.get() || !self.monitors_active;
+        if locked && all_locked && faded_out {
+            info!("locked before sleep, letting the system sleep");
+            self.sleep_inhibitor = None;
+        }
+    }
+
     pub fn is_locked(&self) -> bool {
         match self.lock_state {
             LockState::Unlocked | LockState::WaitingForSurfaces { .. } => false,
@@ -6130,6 +6367,8 @@ impl Niri {
             let lock = confirmation.ext_session_lock().clone();
             confirmation.lock();
             self.lock_state = LockState::Locked(lock);
+            self.queue_redraw_all();
+            self.refresh_sleep_lock();
             return;
         }
 

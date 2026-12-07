@@ -96,6 +96,27 @@ See detailed description in the docs for the [`spawn-sh` key binding action](./C
 spawn-sh-at-startup "qs -c ~/source/qs/MyAwesomeShell"
 ```
 
+### `lock-before-sleep`
+
+<sup>niri fork</sup>
+
+Lock the session before every sleep, so waking always shows the lock screen.
+
+niri holds a logind delay inhibitor and, when the system is about to sleep, starts this lock client.
+Sleep goes ahead once the session is locked on every output (logind's `InhibitDelayMaxSec` is the upper bound; niri gives up after 4 seconds).
+If the client has not locked within 1.5 seconds, niri locks by itself and the client takes over when it connects.
+
+- **Lid closed:** niri locks in the very next frame, without the lock transition, as nobody sees it.
+- **Otherwise** (for example, `systemctl suspend`): the desktop zooms and fades out as usual while the screen fades to black, and the lock screen of a lock started for this sleep is not shown until waking.
+
+The client gets `NIRI_LOCK_REASON` set to `lid-sleep` or `sleep` (or `wake`, if niri had to start it again after waking), for example to skip its own animations.
+The arguments are the command and its arguments, as for `spawn-at-startup`, without `~` expansion.
+Changes take effect when niri restarts.
+
+```kdl
+lock-before-sleep "/usr/local/bin/wedgewood-lock"
+```
+
 ### `prefer-no-csd`
 
 This flag will make niri ask the applications to omit their client-side decorations.

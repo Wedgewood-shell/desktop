@@ -17,6 +17,21 @@ use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenData};
 const ZOOM: f64 = 0.08;
 const DURATION: Duration = Duration::from_millis(350);
 
+/// The fade to black before sleep, alongside the lock transition and the wallpaper's own.
+const SLEEP_FADE: Duration = Duration::from_millis(900);
+
+/// Fades the screen to black before sleep, slowly at first so the lock animations show.
+pub fn sleep_fade(clock: Clock) -> Animation {
+    let config = niri_config::Animation {
+        off: false,
+        kind: Kind::Easing(EasingParams {
+            duration_ms: SLEEP_FADE.as_millis() as u32,
+            curve: Curve::CubicBezier(0.45, 0., 0.65, 1.),
+        }),
+    };
+    Animation::new(clock, 0., 1., 0., config)
+}
+
 #[derive(Debug)]
 pub struct LockTransition {
     anim: Animation,

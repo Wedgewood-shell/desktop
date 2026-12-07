@@ -145,7 +145,8 @@ impl DBusServers {
                 calloop::channel::Event::Closed => (),
             })
             .unwrap();
-        match freedesktop_login1::start(to_niri) {
+        let lock_before_sleep = config.lock_before_sleep.is_some();
+        match freedesktop_login1::start(to_niri, lock_before_sleep) {
             Ok(conn) => {
                 dbus.conn_login1 = Some(conn);
             }

@@ -73,6 +73,7 @@ pub struct Config {
     pub outputs: Outputs,
     pub spawn_at_startup: Vec<SpawnAtStartup>,
     pub spawn_sh_at_startup: Vec<SpawnShAtStartup>,
+    pub lock_before_sleep: Option<LockBeforeSleep>,
     pub layout: Layout,
     pub prefer_no_csd: bool,
     pub disable_window_env_hints: bool,
@@ -256,6 +257,14 @@ where
 
                 "disable-window-env-hints" => {
                     config.borrow_mut().disable_window_env_hints = Flag::decode_node(node, ctx)?.0
+                }
+
+                "lock-before-sleep" => {
+                    let part = LockBeforeSleep::decode_node(node, ctx)?;
+                    if part.command.is_empty() {
+                        ctx.emit_error(DecodeError::missing(node, "the lock client command"));
+                    }
+                    config.borrow_mut().lock_before_sleep = Some(part);
                 }
 
                 "screenshot-path" => {
@@ -865,6 +874,7 @@ mod tests {
 
             spawn-at-startup "alacritty" "-e" "fish"
             spawn-sh-at-startup "qs -c ~/source/qs/MyAwesomeShell"
+            lock-before-sleep "/usr/bin/swaylock" "-f"
 
             prefer-no-csd
 
@@ -1316,6 +1326,14 @@ mod tests {
                     command: "qs -c ~/source/qs/MyAwesomeShell",
                 },
             ],
+            lock_before_sleep: Some(
+                LockBeforeSleep {
+                    command: [
+                        "/usr/bin/swaylock",
+                        "-f",
+                    ],
+                },
+            ),
             layout: Layout {
                 focus_ring: FocusRing {
                     off: false,

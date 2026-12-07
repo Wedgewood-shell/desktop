@@ -1,15 +1,100 @@
+use std::os::fd::OwnedFd;
+
 use futures_util::StreamExt;
 use zbus::fdo;
 use zbus::names::InterfaceName;
 
 pub enum Login1ToNiri {
     LidClosedChanged(bool),
+    /// A sleep delay inhibitor: niri holds it until the session is locked before sleep.
+    SleepInhibitor(OwnedFd),
+    /// `PrepareForSleep`: true before sleep, false after waking.
+    PrepareForSleep(bool),
+}
+
+/// Takes a delay inhibitor so that sleep waits (up to logind's `InhibitDelayMaxSec`) for niri.
+async fn take_sleep_inhibitor(conn: &zbus::Connection) -> zbus::Result<OwnedFd> {
+    let reply = conn
+        .call_method(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            Some("org.freedesktop.login1.Manager"),
+            "Inhibit",
+            &("sleep", "niri", "Lock the session before sleep", "delay"),
+        )
+        .await?;
+    let fd: zbus::zvariant::OwnedFd = reply.body().deserialize()?;
+    Ok(fd.into())
+}
+
+async fn watch_sleep(conn: zbus::Connection, to_niri: calloop::channel::Sender<Login1ToNiri>) {
+    let proxy = zbus::Proxy::new(
+        &conn,
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+    )
+    .await;
+    let proxy = match proxy {
+        Ok(x) => x,
+        Err(err) => {
+            warn!("error creating the login1 Manager proxy: {err:?}");
+            return;
+        }
+    };
+    // Subscribe before taking the inhibitor, so that no sleep is missed in between.
+    let mut signals = match proxy.receive_signal("PrepareForSleep").await {
+        Ok(x) => x,
+        Err(err) => {
+            warn!("error subscribing to PrepareForSleep: {err:?}");
+            return;
+        }
+    };
+
+    let send_inhibitor = || async {
+        match take_sleep_inhibitor(&conn).await {
+            Ok(fd) => to_niri.send(Login1ToNiri::SleepInhibitor(fd)).is_ok(),
+            Err(err) => {
+                warn!("error taking the sleep inhibitor: {err:?}");
+                true
+            }
+        }
+    };
+    if !send_inhibitor().await {
+        return;
+    }
+
+    while let Some(msg) = signals.next().await {
+        let start: bool = match msg.body().deserialize() {
+            Ok(x) => x,
+            Err(err) => {
+                warn!("error parsing PrepareForSleep: {err:?}");
+                continue;
+            }
+        };
+        if to_niri.send(Login1ToNiri::PrepareForSleep(start)).is_err() {
+            return;
+        }
+        // Take a fresh inhibitor for the next sleep.
+        if !start && !send_inhibitor().await {
+            return;
+        }
+    }
 }
 
 pub fn start(
     to_niri: calloop::channel::Sender<Login1ToNiri>,
+    lock_before_sleep: bool,
 ) -> anyhow::Result<zbus::blocking::Connection> {
     let conn = zbus::blocking::Connection::system()?;
+
+    if lock_before_sleep {
+        let future = watch_sleep(conn.inner().clone(), to_niri.clone());
+        conn.inner()
+            .executor()
+            .spawn(future, "lock before sleep")
+            .detach();
+    }
 
     let async_conn = conn.inner().clone();
     let future = async move {

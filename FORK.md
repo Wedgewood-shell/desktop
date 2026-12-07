@@ -151,6 +151,10 @@ binds {
   when the monitors are off.
 - **`show-under-lock-screen`** layer rule: keep a wallpaper rendering beneath a
   translucent lock surface. See the layer rules wiki page.
+- **`lock-before-sleep "/path/to/locker"`:** lock before every sleep (a logind delay
+  inhibitor holds sleep until every output shows the lock). With the lid closed, the lock
+  is instant; otherwise the desktop zooms and fades as the screen fades to black, and the
+  lock screen appears on waking. See the Miscellaneous wiki page.
 - **Boot lock:** a one-shot `$XDG_RUNTIME_DIR/niri-start-locked` request starts niri
   locked with no lock client; the first lock client takes over. niri records its PID in
   `niri-started-locked`, and `niri --supports-start-locked` lets launchers fail closed.
