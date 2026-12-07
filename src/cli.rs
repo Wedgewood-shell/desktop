@@ -26,6 +26,9 @@ pub struct Cli {
     /// on a TTY as your non-main compositor instance, to avoid messing up the global environment.
     #[arg(long)]
     pub session: bool,
+    /// Exit successfully if this build honors the boot start-locked request.
+    #[arg(long, hide = true)]
+    pub supports_start_locked: bool,
     /// Command to run upon compositor startup.
     #[arg(last = true)]
     pub command: Vec<OsString>,

@@ -157,6 +157,11 @@ impl MappedLayer {
         std::mem::take(&mut self.recompute_rules_on_commit)
     }
 
+    pub fn show_under_lock_screen(&self) -> bool {
+        // Only wallpapers: anything above the background layer may show session content.
+        self.rules.show_under_lock_screen && self.surface.layer() == Layer::Background
+    }
+
     pub fn place_within_backdrop(&self) -> bool {
         if !self.rules.place_within_backdrop {
             return false;

@@ -569,6 +569,8 @@ pub enum LockState {
     },
     Locking(SessionLocker),
     Locked(ExtSessionLockV1),
+    /// Started locked at boot; no lock client has connected yet.
+    StartupLocked,
 }
 
 #[derive(PartialEq, Eq)]
@@ -577,6 +579,36 @@ pub enum LockRenderState {
     Unlocked,
     /// The output displays a locked frame.
     Locked,
+}
+
+/// Consumes the one-shot request written by the boot session launcher.
+///
+/// Fails closed: if the request exists but cannot be inspected or removed, niri still starts
+/// locked. The acknowledgement records this process so a lock client can tell that *this*
+/// compositor instance started locked, rather than trusting a stale file.
+fn take_start_locked_request() -> LockState {
+    let Some(runtime) = env::var_os("XDG_RUNTIME_DIR") else {
+        return LockState::Unlocked;
+    };
+    let dir = PathBuf::from(runtime);
+    let request = dir.join("niri-start-locked");
+    match std::fs::symlink_metadata(&request) {
+        Ok(_) => (),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return LockState::Unlocked,
+        Err(err) => {
+            warn!("error checking the start-locked request, starting locked: {err}");
+            return LockState::StartupLocked;
+        }
+    }
+    if let Err(err) = std::fs::remove_file(&request) {
+        warn!("error removing the start-locked request: {err}");
+    }
+    let ack = dir.join("niri-started-locked");
+    if let Err(err) = std::fs::write(&ack, std::process::id().to_string()) {
+        warn!("error acknowledging the start-locked request: {err}");
+    }
+    info!("starting locked as requested");
+    LockState::StartupLocked
 }
 
 // Not related to the one in Smithay.
@@ -2648,7 +2680,7 @@ impl Niri {
             horizontal_finger_scroll_tracker: ScrollTracker::new(10),
             mods_with_finger_scroll_binds,
 
-            lock_state: LockState::Unlocked,
+            lock_state: take_start_locked_request(),
             locked_hint: None,
 
             screenshot_ui,
@@ -4334,6 +4366,23 @@ impl Niri {
                 );
             }
 
+            // Opted-in wallpapers keep animating beneath the (translucent) lock surface.
+            let layer_map = layer_map_for_output(output);
+            for for_backdrop in [false, true] {
+                for (mapped, geo) in
+                    self.layers_in_render_order(&layer_map, Layer::Background, for_backdrop)
+                {
+                    if !mapped.show_under_lock_screen() {
+                        continue;
+                    }
+                    let loc = geo.loc.to_f64();
+                    let xray_pos = XrayPos::default().offset(loc);
+                    mapped.render_normal(ctx.r(), None, loc, xray_pos, &mut |elem| {
+                        push(elem.into())
+                    });
+                }
+            }
+
             // Draw the solid color background.
             push(
                 SolidColorRenderElement::from_buffer(
@@ -5915,7 +5964,7 @@ impl Niri {
     pub fn is_locked(&self) -> bool {
         match self.lock_state {
             LockState::Unlocked | LockState::WaitingForSurfaces { .. } => false,
-            LockState::Locking(_) | LockState::Locked(_) => true,
+            LockState::Locking(_) | LockState::Locked(_) | LockState::StartupLocked => true,
         }
     }
 
@@ -5926,6 +5975,15 @@ impl Niri {
             LockState::WaitingForSurfaces { .. } | LockState::Locking(_)
         ) {
             info!("refusing lock as another client is currently locking");
+            return;
+        }
+
+        // Started locked: the outputs have only ever shown the locked frame.
+        if matches!(self.lock_state, LockState::StartupLocked) {
+            info!("locking session (taking over the startup lock)");
+            let lock = confirmation.ext_session_lock().clone();
+            confirmation.lock();
+            self.lock_state = LockState::Locked(lock);
             return;
         }
 
@@ -6105,7 +6163,10 @@ impl Niri {
         // Consider only the fully locked state here. When using the locked hint with sleep
         // inhibitor tools, we want to allow sleep only after the screens are fully cleared with
         // the lock screen, which corresponds to the Locked state.
-        let locked = matches!(self.lock_state, LockState::Locked(_));
+        let locked = matches!(
+            self.lock_state,
+            LockState::Locked(_) | LockState::StartupLocked
+        );
 
         if self.locked_hint.is_some_and(|h| h == locked) {
             return;
@@ -6130,8 +6191,8 @@ impl Niri {
 
     pub fn new_lock_surface(&mut self, surface: LockSurface, output: &Output) {
         let lock = match &self.lock_state {
-            LockState::Unlocked => {
-                error!("tried to add a lock surface on an unlocked session");
+            LockState::Unlocked | LockState::StartupLocked => {
+                error!("tried to add a lock surface without an active lock");
                 return;
             }
             LockState::WaitingForSurfaces { confirmation, .. } => confirmation.ext_session_lock(),

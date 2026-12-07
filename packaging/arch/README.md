@@ -2,7 +2,7 @@
 
 `PKGBUILD` builds this fork as `niri-sortedcord`, which replaces (`conflicts=niri`)
 and provides the distro `niri` package. It builds the exact commit pinned in
-`_commit`, fetched from https://github.com/sortedcord/niri, so that commit must be
+`_commit`, fetched from https://github.com/Wedgewood-shell/desktop, so that commit must be
 pushed first. `pacman -Syu` never updates it; rebuild to update.
 
 ## Build and install a commit

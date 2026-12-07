@@ -1985,6 +1985,7 @@ mod tests {
                     },
                     geometry_corner_radius: None,
                     place_within_backdrop: None,
+                    show_under_lock_screen: None,
                     baba_is_float: None,
                     background_effect: BackgroundEffectRule {
                         xray: None,

@@ -211,6 +211,22 @@ layer-rule {
 }
 ```
 
+#### `show-under-lock-screen`
+
+Set to `true` to keep rendering a *background* layer surface (a wallpaper) beneath the lock screen, so an animated wallpaper continues while the session is locked.
+The lock client must draw a translucent lock surface for the wallpaper to be visible.
+Other layers are never shown while locked, and the wallpaper does not receive input.
+
+Only use this for wallpaper clients: anything they draw is visible without unlocking.
+
+```kdl
+layer-rule {
+    match namespace="^wallpaper$"
+
+    show-under-lock-screen true
+}
+```
+
 #### `baba-is-float`
 
 <sup>Since: 25.05</sup>

@@ -1,13 +1,13 @@
-# Arch package of this fork (sortedcord/niri). Replaces the distro `niri` package.
+# Arch package of this fork (Wedgewood-shell/desktop). Replaces the distro `niri` package.
 # Build steps are in packaging/arch/README.md. Restore stock niri with:
 #   sudo pacman -U /var/cache/pacman/pkg/niri-26.04-1-x86_64.pkg.tar.zst
 # (or `sudo pacman -S niri`).
 pkgname=niri-sortedcord
 pkgver=26.04.r33.g70eba62
 pkgrel=1
-pkgdesc='Scrollable-tiling Wayland compositor (sortedcord fork: configurable touchpad gestures, window carry, full-width-to-edges)'
+pkgdesc='Scrollable-tiling Wayland compositor (Wedgewood fork: configurable touchpad gestures, window carry, full-width-to-edges)'
 arch=('x86_64')
-url='https://github.com/sortedcord/niri'
+url='https://github.com/Wedgewood-shell/desktop'
 license=('GPL-3.0-or-later')
 depends=(cairo glib2 glibc libdisplay-info libgcc libinput libpipewire libxkbcommon
          mesa pango pixman seatd systemd-libs xdg-desktop-portal-impl)
@@ -19,7 +19,7 @@ provides=('niri=26.04' 'wayland-compositor')
 conflicts=('niri')
 options=(!lto)
 _commit=70eba628dd4ffcb8e0fcac66bb7a10e9f0b4de1a
-source=("niri::git+https://github.com/sortedcord/niri.git#commit=${_commit}")
+source=("niri::git+https://github.com/Wedgewood-shell/desktop.git#commit=${_commit}")
 sha256sums=('SKIP')
 
 prepare() {
