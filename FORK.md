@@ -140,6 +140,21 @@ binds {
 - Keys still held when it ends, such as the last `r`, do not send a stray key release
   to the focused app.
 
+### Session lock: live wallpaper, boot lock, and transitions
+
+- **Zoom-and-fade lock transition.** When a lock client locks the session, the live
+  desktop (re-rendered every frame, so video and animations keep playing) zooms in and
+  fades out over the wallpaper while the lock surface fades in. Input already goes only
+  to the lock surface, and niri confirms the lock to the client only after a fully locked
+  frame is shown. Unlocking reverses it: the desktop zooms back out as it fades in. The
+  transition takes 350 ms and follows `animations { off }` and `slowdown`; it is skipped
+  when the monitors are off.
+- **`show-under-lock-screen`** layer rule: keep a wallpaper rendering beneath a
+  translucent lock surface. See the layer rules wiki page.
+- **Boot lock:** a one-shot `$XDG_RUNTIME_DIR/niri-start-locked` request starts niri
+  locked with no lock client; the first lock client takes over. niri records its PID in
+  `niri-started-locked`, and `niri --supports-start-locked` lets launchers fail closed.
+
 ## Build this branch
 
 Install the normal [niri build dependencies](docs/wiki/Getting-Started.md), then:

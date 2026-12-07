@@ -115,6 +115,7 @@ use wayland_server::protocol::wl_output::WlOutput;
 #[cfg(feature = "dbus")]
 use crate::a11y::A11y;
 use crate::animation::Clock;
+use crate::render_helpers::offscreen::OffscreenRenderElement;
 use crate::backend::tty::SurfaceDmabufFeedback;
 use crate::backend::{Backend, Headless, RenderResult, Tty, Winit};
 use crate::cursor::{CursorManager, CursorTextureCache, RenderCursor, XCursor};
@@ -170,6 +171,7 @@ use crate::ui::config_error_notification::ConfigErrorNotification;
 use crate::ui::exit_confirm_dialog::{ExitConfirmDialog, ExitConfirmDialogRenderElement};
 use crate::ui::hotkey_overlay::HotkeyOverlay;
 use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
+use crate::ui::lock_transition::LockTransition;
 use crate::ui::screen_transition::{self, ScreenTransition};
 use crate::ui::screenshot_ui::{OutputScreenshot, ScreenshotUi, ScreenshotUiRenderElement};
 use crate::utils::scale::{closest_representable_scale, guess_monitor_scale};
@@ -500,6 +502,8 @@ pub struct OutputState {
     pub lock_surface: Option<LockSurface>,
     pub lock_color_buffer: SolidColorBuffer,
     screen_transition: Option<ScreenTransition>,
+    /// Live desktop zoom-and-fade while locking or unlocking.
+    lock_transition: Option<LockTransition>,
     /// Damage tracker used for the debug damage visualization.
     pub debug_damage_tracker: OutputDamageTracker,
 }
@@ -2966,6 +2970,7 @@ impl Niri {
             lock_surface: None,
             lock_color_buffer: SolidColorBuffer::new(size, CLEAR_COLOR_LOCKED),
             screen_transition: None,
+            lock_transition: None,
             debug_damage_tracker: OutputDamageTracker::from_output(&output),
         };
         let rv = self.output_state.insert(output.clone(), state);
@@ -4179,6 +4184,9 @@ impl Niri {
                     state.screen_transition = None;
                 }
             }
+            if state.lock_transition.as_ref().is_some_and(|t| t.is_done()) {
+                state.lock_transition = None;
+            }
         }
     }
 
@@ -4352,50 +4360,170 @@ impl Niri {
             push(element.into());
         }
 
+        // Locking or unlocking: the live desktop zooms and fades over the wallpaper.
+        if let Some(transition) = &state.lock_transition {
+            self.render_lock_transition(ctx, output, transition, push);
+            return;
+        }
+
         // If the session is locked, draw the lock surface.
         if self.is_locked() {
-            if let Some(surface) = state.lock_surface.as_ref() {
-                push_elements_from_surface_tree(
-                    ctx.renderer,
-                    surface.wl_surface(),
-                    Point::new(0, 0),
-                    output_scale,
-                    1.,
-                    Kind::ScanoutCandidate,
-                    &mut |elem| push(elem.into()),
-                );
-            }
+            self.render_lock_surface(ctx.r(), output, 1., push);
+            self.render_locked_background(ctx, output, push);
+            return;
+        }
 
-            // Opted-in wallpapers keep animating beneath the (translucent) lock surface.
-            let layer_map = layer_map_for_output(output);
-            for for_backdrop in [false, true] {
-                for (mapped, geo) in
-                    self.layers_in_render_order(&layer_map, Layer::Background, for_backdrop)
-                {
-                    if !mapped.show_under_lock_screen() {
-                        continue;
-                    }
-                    let loc = geo.loc.to_f64();
-                    let xray_pos = XrayPos::default().offset(loc);
-                    mapped.render_normal(ctx.r(), None, loc, xray_pos, &mut |elem| {
-                        push(elem.into())
-                    });
+        self.render_unlocked(ctx, output, true, push);
+    }
+
+    fn render_lock_surface<R: NiriRenderer>(
+        &self,
+        ctx: RenderCtx<R>,
+        output: &Output,
+        alpha: f32,
+        push: &mut dyn FnMut(OutputRenderElements<R>),
+    ) {
+        let state = self.output_state.get(output).unwrap();
+        let output_scale = Scale::from(output.current_scale().fractional_scale());
+        if let Some(surface) = state.lock_surface.as_ref() {
+            push_elements_from_surface_tree(
+                ctx.renderer,
+                surface.wl_surface(),
+                Point::new(0, 0),
+                output_scale,
+                alpha,
+                Kind::ScanoutCandidate,
+                &mut |elem| push(elem.into()),
+            );
+        }
+    }
+
+    /// What is visible beneath the lock surface: opted-in wallpapers and the lock color.
+    fn render_locked_background<R: NiriRenderer>(
+        &self,
+        mut ctx: RenderCtx<R>,
+        output: &Output,
+        push: &mut dyn FnMut(OutputRenderElements<R>),
+    ) {
+        let state = self.output_state.get(output).unwrap();
+
+        // Opted-in wallpapers keep animating beneath the (translucent) lock surface.
+        let layer_map = layer_map_for_output(output);
+        for for_backdrop in [false, true] {
+            for (mapped, geo) in
+                self.layers_in_render_order(&layer_map, Layer::Background, for_backdrop)
+            {
+                if !mapped.show_under_lock_screen() {
+                    continue;
+                }
+                let loc = geo.loc.to_f64();
+                let xray_pos = XrayPos::default().offset(loc);
+                mapped.render_normal(ctx.r(), None, loc, xray_pos, &mut |elem| {
+                    push(elem.into())
+                });
+            }
+        }
+
+        // Draw the solid color background.
+        push(
+            SolidColorRenderElement::from_buffer(
+                &state.lock_color_buffer,
+                (0., 0.),
+                1.,
+                Kind::Unspecified,
+            )
+            .into(),
+        );
+    }
+
+    fn render_lock_transition<R: NiriRenderer>(
+        &self,
+        mut ctx: RenderCtx<R>,
+        output: &Output,
+        transition: &LockTransition,
+        push: &mut dyn FnMut(OutputRenderElements<R>),
+    ) {
+        let output_scale = Scale::from(output.current_scale().fractional_scale());
+        let (desktop_alpha, zoom, lock_alpha) = transition.params();
+        let locked = self.is_locked();
+
+        // While locking, the lock surface fades in on top. It is input-only until confirmed.
+        if locked {
+            self.render_lock_surface(ctx.r(), output, lock_alpha, push);
+        }
+
+        // The live desktop, rendered into an offscreen this frame, zoomed around the center.
+        {
+            let mut gles = ctx.as_gles();
+            let mut elements = Vec::new();
+            self.render_unlocked(gles.r(), output, false, &mut |elem| elements.push(elem));
+            match transition.buffer.render(gles.renderer, output_scale, &elements) {
+                Ok((elem, _sync, data)) => {
+                    let center = output_size(output)
+                        .to_point()
+                        .downscale(2.)
+                        .to_physical_precise_round(output_scale);
+                    let elem = RescaleRenderElement::from_element(
+                        elem.with_alpha(desktop_alpha),
+                        center,
+                        zoom,
+                    );
+                    *transition.data.borrow_mut() = Some(data);
+                    push(OutputRenderElements::LockTransition(elem));
+                }
+                Err(err) => {
+                    warn!("error rendering the lock transition: {err:?}");
+                    *transition.data.borrow_mut() = None;
                 }
             }
+        }
 
-            // Draw the solid color background.
+        // Beneath, the wallpaper stays put.
+        if locked {
+            self.render_locked_background(ctx, output, push);
+        } else {
+            let state = self.output_state.get(output).unwrap();
+            let layer_map = layer_map_for_output(output);
+            self.render_layer_popups(
+                ctx.r(),
+                None,
+                &layer_map,
+                Layer::Background,
+                XrayPos::default(),
+                true,
+                &mut |elem| push(elem.into()),
+            );
+            self.render_layer_normal(
+                ctx.r(),
+                None,
+                &layer_map,
+                Layer::Background,
+                XrayPos::default(),
+                true,
+                &mut |elem| push(elem.into()),
+            );
             push(
                 SolidColorRenderElement::from_buffer(
-                    &state.lock_color_buffer,
+                    &state.backdrop_buffer,
                     (0., 0.),
                     1.,
                     Kind::Unspecified,
                 )
                 .into(),
             );
-
-            return;
         }
+    }
+
+    /// The unlocked session: everything except, with `include_backdrop` unset, the backdrop.
+    fn render_unlocked<R: NiriRenderer>(
+        &self,
+        mut ctx: RenderCtx<R>,
+        output: &Output,
+        include_backdrop: bool,
+        push: &mut dyn FnMut(OutputRenderElements<R>),
+    ) {
+        let state = self.output_state.get(output).unwrap();
+        let output_scale = Scale::from(output.current_scale().fractional_scale());
 
         // Prepare the background elements.
         let backdrop = SolidColorRenderElement::from_buffer(
@@ -4412,7 +4540,9 @@ impl Niri {
                 .render_output(output, ctx.target, &mut |elem| push(elem.into()));
 
             // Add the backdrop for outputs that were connected while the screenshot UI was open.
-            push(backdrop);
+            if include_backdrop {
+                push(backdrop);
+            }
 
             return;
         }
@@ -4567,11 +4697,13 @@ impl Niri {
 
         mon.render_workspace_shadows(ctx.renderer, &mut |elem| push(elem.into()));
 
-        // Then the backdrop.
-        push_popups_from_layer!(Layer::Background, true);
-        push_normal_from_layer!(Layer::Background, true);
+        if include_backdrop {
+            // Then the backdrop.
+            push_popups_from_layer!(Layer::Background, true);
+            push_normal_from_layer!(Layer::Background, true);
 
-        push(backdrop);
+            push(backdrop);
+        }
     }
 
     pub fn fill_xray_elements(&self, mut ctx: RenderCtx<GlesRenderer>, output: &Output) {
@@ -4743,6 +4875,7 @@ impl Niri {
             state.unfinished_animations_remain |= self.screenshot_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= self.window_mru_ui.are_animations_ongoing();
             state.unfinished_animations_remain |= state.screen_transition.is_some();
+            state.unfinished_animations_remain |= state.lock_transition.is_some();
 
             // Also keep redrawing if the current cursor is animated.
             state.unfinished_animations_remain |= self
@@ -4779,8 +4912,10 @@ impl Niri {
         // Update the lock render state on successful render, or if monitors are inactive. When
         // monitors are inactive on a TTY, they have no framebuffer attached, so no sensitive data
         // from a last render will be visible.
+        // A frame still showing the lock transition shows the desktop, so it is not locked yet.
+        let transitioning = state.lock_transition.is_some() && self.monitors_active;
         if res != RenderResult::Skipped || !self.monitors_active {
-            state.lock_render_state = if is_locked {
+            state.lock_render_state = if is_locked && !transitioning {
                 LockRenderState::Locked
             } else {
                 LockRenderState::Unlocked
@@ -4790,7 +4925,7 @@ impl Niri {
         // If we're in process of locking the session, check if the requirements were met.
         match mem::take(&mut self.lock_state) {
             LockState::Locking(confirmation) => {
-                if state.lock_render_state == LockRenderState::Unlocked {
+                if state.lock_render_state == LockRenderState::Unlocked && !transitioning {
                     // We needed to render a locked frame on this output but failed.
                     self.unlock();
                 } else {
@@ -4931,6 +5066,17 @@ impl Niri {
         // The reason to do this at all is that it keeps track of whether the surface is visible or
         // not in a unified way with the pointer surfaces, which makes the logic elsewhere simpler.
 
+        let lock_transition_data = self.output_state[output]
+            .lock_transition
+            .as_ref()
+            .map(|t| t.data.borrow());
+        let lock_transition_data = lock_transition_data.as_ref().and_then(|d| d.as_ref());
+        // Surfaces drawn into the lock transition's offscreen are visible through it.
+        let through_lock_transition = |id: Id| match lock_transition_data {
+            Some(data) if data.states.element_was_presented(id.clone()) => data.id.clone(),
+            _ => id,
+        };
+
         for mapped in self.layout.windows_for_output(output) {
             let win = &mapped.window;
             let offscreen_data = mapped.offscreen_data();
@@ -4971,7 +5117,7 @@ impl Niri {
                 }
 
                 primary_scanout_output.update_from_render_element_states(
-                    id,
+                    through_lock_transition(id),
                     output,
                     None,
                     render_element_states,
@@ -5017,7 +5163,7 @@ impl Niri {
                 }
 
                 primary_scanout_output.update_from_render_element_states(
-                    id,
+                    through_lock_transition(id),
                     output,
                     None,
                     render_element_states,
@@ -6081,8 +6227,15 @@ impl Niri {
                     confirmation.lock();
                     self.lock_state = LockState::Locked(lock);
                 } else {
-                    // There are outputs which we need to redraw before locking.
+                    // There are outputs which we need to redraw before locking. When the monitors
+                    // are on, the desktop first zooms and fades out over the wallpaper.
                     self.lock_state = LockState::Locking(confirmation);
+                    if self.monitors_active {
+                        for state in self.output_state.values_mut() {
+                            state.lock_transition =
+                                Some(LockTransition::new(self.clock.clone(), false));
+                        }
+                    }
                     self.queue_redraw_all();
                 }
             }
@@ -6097,12 +6250,18 @@ impl Niri {
         info!("unlocking session");
 
         let prev = mem::take(&mut self.lock_state);
-        if let LockState::WaitingForSurfaces { deadline_token, .. } = prev {
-            self.event_loop.remove(deadline_token);
+        if let LockState::WaitingForSurfaces { deadline_token, .. } = &prev {
+            self.event_loop.remove(*deadline_token);
         }
 
+        let was_locked = matches!(
+            prev,
+            LockState::Locking(_) | LockState::Locked(_) | LockState::StartupLocked
+        );
         for output_state in self.output_state.values_mut() {
             output_state.lock_surface = None;
+            output_state.lock_transition = (was_locked && self.monitors_active)
+                .then(|| LockTransition::new(self.clock.clone(), true));
         }
         self.queue_redraw_all();
     }
@@ -6687,6 +6846,7 @@ niri_render_elements! {
         ExitConfirmDialog = ExitConfirmDialogRenderElement,
         CleaningMode = CleaningModeRenderElement,
         Texture = PrimaryGpuTextureRenderElement,
+        LockTransition = RescaleRenderElement<OffscreenRenderElement>,
         // Used for the CPU-rendered panels.
         RelocatedMemoryBuffer = RelocateRenderElement<MemoryRenderBufferRenderElement<R>>,
     }
