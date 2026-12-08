@@ -167,6 +167,11 @@ impl MappedLayer {
         self.rules.idle_when_hidden
     }
 
+    /// Drawn as is above the zooming, fading desktop during lock and unlock transitions.
+    pub fn skip_lock_transition(&self) -> bool {
+        self.rules.skip_lock_transition
+    }
+
     pub fn place_within_backdrop(&self) -> bool {
         if !self.rules.place_within_backdrop {
             return false;

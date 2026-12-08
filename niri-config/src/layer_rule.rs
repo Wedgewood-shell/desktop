@@ -24,6 +24,8 @@ pub struct LayerRule {
     #[knuffel(child, unwrap(argument))]
     pub idle_when_hidden: Option<bool>,
     #[knuffel(child, unwrap(argument))]
+    pub skip_lock_transition: Option<bool>,
+    #[knuffel(child, unwrap(argument))]
     pub baba_is_float: Option<bool>,
     #[knuffel(child, default)]
     pub background_effect: BackgroundEffectRule,

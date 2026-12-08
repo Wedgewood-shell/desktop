@@ -31,6 +31,9 @@ pub struct ResolvedLayerRules {
     /// Whether to send no frame callbacks at all while this surface is hidden.
     pub idle_when_hidden: bool,
 
+    /// Whether to draw this surface as is (not zoomed or faded) during lock transitions.
+    pub skip_lock_transition: bool,
+
     /// Whether to bob this window up and down.
     pub baba_is_float: bool,
 
@@ -83,6 +86,9 @@ impl ResolvedLayerRules {
             }
             if let Some(x) = rule.idle_when_hidden {
                 resolved.idle_when_hidden = x;
+            }
+            if let Some(x) = rule.skip_lock_transition {
+                resolved.skip_lock_transition = x;
             }
             if let Some(x) = rule.baba_is_float {
                 resolved.baba_is_float = x;

@@ -245,6 +245,22 @@ layer-rule {
 }
 ```
 
+#### `skip-lock-transition`
+
+<sup>niri fork</sup>
+
+Set to `true` to draw a top or overlay layer surface as it is, not zoomed or faded, above the desktop while the session lock transition runs (the lock surface is still above it).
+It is hidden once the session is locked, as usual.
+A shell can use this to hand an element over between the lock screen and the desktop without it moving: for example, show a pill exactly where the lock screen's copy of it was, while the rest of the desktop zooms back in after unlocking.
+
+```kdl
+layer-rule {
+    match namespace="^island-handoff$"
+
+    skip-lock-transition true
+}
+```
+
 #### `baba-is-float`
 
 <sup>Since: 25.05</sup>

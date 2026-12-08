@@ -117,6 +117,18 @@ Changes take effect when niri restarts.
 lock-before-sleep "/usr/local/bin/wedgewood-lock"
 ```
 
+### `skip-lock-surface-fade`
+
+<sup>niri fork</sup>
+
+Show the lock surface at full opacity as soon as a client locks, instead of fading it in during the lock transition.
+Use it with a lock client that animates its own surface in, so that whatever it draws first (for example, a copy of a bar element in the same place) appears unchanged.
+The desktop still zooms and fades beneath it.
+
+```kdl
+skip-lock-surface-fade
+```
+
 ### `prefer-no-csd`
 
 This flag will make niri ask the applications to omit their client-side decorations.

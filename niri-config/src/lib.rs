@@ -74,6 +74,7 @@ pub struct Config {
     pub spawn_at_startup: Vec<SpawnAtStartup>,
     pub spawn_sh_at_startup: Vec<SpawnShAtStartup>,
     pub lock_before_sleep: Option<LockBeforeSleep>,
+    pub skip_lock_surface_fade: bool,
     pub layout: Layout,
     pub prefer_no_csd: bool,
     pub disable_window_env_hints: bool,
@@ -257,6 +258,10 @@ where
 
                 "disable-window-env-hints" => {
                     config.borrow_mut().disable_window_env_hints = Flag::decode_node(node, ctx)?.0
+                }
+
+                "skip-lock-surface-fade" => {
+                    config.borrow_mut().skip_lock_surface_fade = Flag::decode_node(node, ctx)?.0
                 }
 
                 "lock-before-sleep" => {
@@ -875,6 +880,7 @@ mod tests {
             spawn-at-startup "alacritty" "-e" "fish"
             spawn-sh-at-startup "qs -c ~/source/qs/MyAwesomeShell"
             lock-before-sleep "/usr/bin/swaylock" "-f"
+            skip-lock-surface-fade
 
             prefer-no-csd
 
@@ -1334,6 +1340,7 @@ mod tests {
                     ],
                 },
             ),
+            skip_lock_surface_fade: true,
             layout: Layout {
                 focus_ring: FocusRing {
                     off: false,
@@ -2005,6 +2012,7 @@ mod tests {
                     place_within_backdrop: None,
                     show_under_lock_screen: None,
                     idle_when_hidden: None,
+                    skip_lock_transition: None,
                     baba_is_float: None,
                     background_effect: BackgroundEffectRule {
                         xray: None,

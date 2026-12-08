@@ -274,6 +274,9 @@ pub struct Niri {
     pub sleep_inhibitor: Option<OwnedFd>,
     /// Locking before sleep, until waking.
     pub sleep_lock: Option<SleepLock>,
+    /// Set while rendering the desktop that a lock transition zooms and fades, which leaves
+    /// out layer surfaces with `skip-lock-transition` (drawn as is on top instead).
+    lock_transition_pass: Cell<bool>,
 
     pub devices: HashSet<input::Device>,
     pub tablets: HashMap<input::Device, TabletData>,
@@ -2628,6 +2631,7 @@ impl Niri {
             is_lid_closed: false,
             sleep_inhibitor: None,
             sleep_lock: None,
+            lock_transition_pass: Cell::new(false),
 
             devices: HashSet::new(),
             tablets: HashMap::new(),
@@ -4498,19 +4502,45 @@ impl Niri {
         push: &mut dyn FnMut(OutputRenderElements<R>),
     ) {
         let output_scale = Scale::from(output.current_scale().fractional_scale());
-        let (desktop_alpha, zoom, lock_alpha) = transition.params();
+        let (desktop_alpha, zoom, mut lock_alpha) = transition.params();
         let locked = self.is_locked();
+        // The lock client animates its own surface in.
+        if self.config.borrow().skip_lock_surface_fade {
+            lock_alpha = 1.;
+        }
 
         // While locking, the lock surface fades in on top. It is input-only until confirmed.
         if locked {
             self.render_lock_surface(ctx.r(), output, lock_alpha, push);
         }
 
+        // Layer surfaces that skip the transition, as they are, above the desktop.
+        {
+            let layer_map = layer_map_for_output(output);
+            for layer in [Layer::Overlay, Layer::Top] {
+                for (mapped, geo) in self.layers_in_render_order(&layer_map, layer, false) {
+                    if !mapped.skip_lock_transition() {
+                        continue;
+                    }
+                    let loc = geo.loc.to_f64();
+                    let xray_pos = XrayPos::default().offset(loc);
+                    mapped.render_popups(ctx.r(), None, loc, xray_pos, &mut |elem| {
+                        push(elem.into())
+                    });
+                    mapped.render_normal(ctx.r(), None, loc, xray_pos, &mut |elem| {
+                        push(elem.into())
+                    });
+                }
+            }
+        }
+
         // The live desktop, rendered into an offscreen this frame, zoomed around the center.
         {
             let mut gles = ctx.as_gles();
             let mut elements = Vec::new();
+            self.lock_transition_pass.set(true);
             self.render_unlocked(gles.r(), output, false, &mut |elem| elements.push(elem));
+            self.lock_transition_pass.set(false);
             match transition.buffer.render(gles.renderer, output_scale, &elements) {
                 Ok((elem, _sync, data)) => {
                     let center = output_size(output)
@@ -4857,6 +4887,9 @@ impl Niri {
             let mapped = self.mapped_layer_surfaces.get(surface)?;
 
             if for_backdrop != mapped.place_within_backdrop() {
+                return None;
+            }
+            if self.lock_transition_pass.get() && mapped.skip_lock_transition() {
                 return None;
             }
 

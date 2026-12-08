@@ -155,6 +155,12 @@ binds {
   inhibitor holds sleep until every output shows the lock). With the lid closed, the lock
   is instant; otherwise the desktop zooms and fades as the screen fades to black, and the
   lock screen appears on waking. See the Miscellaneous wiki page.
+- **`skip-lock-surface-fade`** and the **`skip-lock-transition`** layer rule: for a lock
+  client that animates itself, show its surface at full opacity at once, and draw chosen
+  layer surfaces as they are above the transitioning desktop. Together they let a shell
+  morph a bar element into its lock screen and back without a visible handoff.
+- **`idle-when-hidden`** layer rule: no frame callbacks while a layer surface is fully
+  hidden, so an animated wallpaper stops rendering behind fullscreen windows.
 - **Boot lock:** a one-shot `$XDG_RUNTIME_DIR/niri-start-locked` request starts niri
   locked with no lock client; the first lock client takes over. niri records its PID in
   `niri-started-locked`, and `niri --supports-start-locked` lets launchers fail closed.
