@@ -227,6 +227,24 @@ layer-rule {
 }
 ```
 
+#### `idle-when-hidden`
+
+<sup>niri fork</sup>
+
+Set to `true` to send a layer surface no frame callbacks at all while nothing of it is visible on its output: for example, a wallpaper behind a fullscreen window or an opaque maximized one, or while the monitors are off.
+niri decides from what it actually draws, so translucent windows (which don't declare an opaque region) don't hide it.
+An animated wallpaper that renders on frame callbacks then stops rendering until it is shown again.
+
+Normally, hidden surfaces still get a frame callback about once a second, so that clients waiting on them don't stall; only use this for clients that don't block on frame callbacks.
+
+```kdl
+layer-rule {
+    match namespace="^wallpaper$"
+
+    idle-when-hidden true
+}
+```
+
 #### `baba-is-float`
 
 <sup>Since: 25.05</sup>

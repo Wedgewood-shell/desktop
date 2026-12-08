@@ -162,6 +162,11 @@ impl MappedLayer {
         self.rules.show_under_lock_screen && self.surface.layer() == Layer::Background
     }
 
+    /// No fallback frame callbacks while hidden, so the client stops rendering until shown.
+    pub fn idle_when_hidden(&self) -> bool {
+        self.rules.idle_when_hidden
+    }
+
     pub fn place_within_backdrop(&self) -> bool {
         if !self.rules.place_within_backdrop {
             return false;

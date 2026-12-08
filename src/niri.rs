@@ -5477,6 +5477,15 @@ impl Niri {
 
         for (output, state) in self.output_state.iter() {
             for surface in layer_map_for_output(output).layers() {
+                // Visible surfaces get their frame callbacks after each redraw; this timer is for
+                // hidden ones, which may opt out to stay idle until shown.
+                if self
+                    .mapped_layer_surfaces
+                    .get(surface)
+                    .is_some_and(|mapped| mapped.idle_when_hidden())
+                {
+                    continue;
+                }
                 surface.send_frame(
                     output,
                     frame_callback_time,

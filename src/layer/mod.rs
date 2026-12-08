@@ -28,6 +28,9 @@ pub struct ResolvedLayerRules {
     /// Whether to keep rendering this background surface beneath the lock screen.
     pub show_under_lock_screen: bool,
 
+    /// Whether to send no frame callbacks at all while this surface is hidden.
+    pub idle_when_hidden: bool,
+
     /// Whether to bob this window up and down.
     pub baba_is_float: bool,
 
@@ -77,6 +80,9 @@ impl ResolvedLayerRules {
             }
             if let Some(x) = rule.show_under_lock_screen {
                 resolved.show_under_lock_screen = x;
+            }
+            if let Some(x) = rule.idle_when_hidden {
+                resolved.idle_when_hidden = x;
             }
             if let Some(x) = rule.baba_is_float {
                 resolved.baba_is_float = x;
