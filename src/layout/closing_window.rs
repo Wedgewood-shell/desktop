@@ -14,12 +14,14 @@ use smithay::backend::renderer::Texture;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::compositor::{Blocker, BlockerState};
 
+use super::corner_brackets::CornerBrackets;
 use crate::animation::Animation;
 use crate::niri_render_elements;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::shader_element::ShaderRenderElement;
 use crate::render_helpers::shaders::{mat3_uniform, ProgramType, Shaders};
 use crate::render_helpers::snapshot::RenderSnapshot;
+use crate::render_helpers::solid_color::SolidColorRenderElement;
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
 use crate::render_helpers::{render_to_encompassing_texture, RenderCtx, RenderTarget};
 use crate::utils::transaction::TransactionBlocker;
@@ -61,12 +63,16 @@ pub struct ClosingWindow {
 
     /// Random seed for the shader.
     random_seed: f32,
+
+    /// Corner brackets of a focused window, swept anticlockwise over the close animation.
+    corner_brackets: Option<CornerBrackets>,
 }
 
 niri_render_elements! {
     ClosingWindowRenderElement => {
         Texture = RelocateRenderElement<RescaleRenderElement<PrimaryGpuTextureRenderElement>>,
         Shader = ShaderRenderElement,
+        CornerBrackets = RelocateRenderElement<RescaleRenderElement<SolidColorRenderElement>>,
     }
 }
 
@@ -102,6 +108,7 @@ impl ClosingWindow {
         pos: Point<f64, Logical>,
         blocker: TransactionBlocker,
         anim: Animation,
+        corner_brackets: Option<CornerBrackets>,
     ) -> anyhow::Result<Self> {
         let _span = tracy_client::span!("ClosingWindow::new");
 
@@ -142,7 +149,7 @@ impl ClosingWindow {
             render_to_texture(snapshot.blocked_out_contents)
                 .context("error rendering blocked-out contents")?;
 
-        Ok(Self {
+        let mut rv = Self {
             buffer,
             buffer_with_blocked_out_bg,
             blocked_out_buffer,
@@ -154,7 +161,19 @@ impl ClosingWindow {
             blocked_out_buffer_offset,
             anim_state: AnimationState::new(blocker, anim),
             random_seed: fastrand::f32(),
-        })
+            corner_brackets,
+        };
+        if let AnimationState::Animating(anim) = &rv.anim_state {
+            let duration = anim.duration();
+            rv.sweep_corner_brackets(duration);
+        }
+        Ok(rv)
+    }
+
+    fn sweep_corner_brackets(&mut self, duration: std::time::Duration) {
+        if let Some(brackets) = &mut self.corner_brackets {
+            brackets.sweep_with_duration(-1, duration);
+        }
     }
 
     pub fn advance_animations(&mut self) {
@@ -162,11 +181,47 @@ impl ClosingWindow {
             AnimationState::Waiting { blocker, anim } => {
                 if blocker.state() != BlockerState::Pending {
                     let anim = anim.restarted(0., 1., 0.);
+                    let duration = anim.duration();
                     self.anim_state = AnimationState::Animating(anim);
+                    self.sweep_corner_brackets(duration);
                 }
             }
             AnimationState::Animating(_anim) => (),
         }
+
+        if let Some(brackets) = &mut self.corner_brackets {
+            brackets.advance_animations();
+        }
+    }
+
+    /// Renders the corner brackets the way the window texture is drawn: scaled by `rescale`
+    /// around the window's center, with `alpha`.
+    fn render_corner_brackets(
+        &self,
+        view_rect: Rectangle<f64, Logical>,
+        scale: Scale<f64>,
+        rescale: f64,
+        alpha: f32,
+        push: &mut dyn FnMut(ClosingWindowRenderElement),
+    ) {
+        let Some(brackets) = &self.corner_brackets else {
+            return;
+        };
+
+        let center = self.geo_size.to_point().downscale(2.);
+        let mut location = self.pos;
+        location.x -= view_rect.loc.x;
+        let location = location.to_physical_precise_round(scale);
+
+        brackets.render_with_alpha(Point::from((0., 0.)), alpha, &mut |elem| {
+            let elem = RescaleRenderElement::from_element(
+                elem,
+                center.to_physical_precise_round(scale),
+                rescale,
+            );
+            let elem = RelocateRenderElement::from_element(elem, location, Relocate::Relative);
+            push(elem.into());
+        });
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
@@ -181,7 +236,8 @@ impl ClosingWindow {
         ctx: RenderCtx<GlesRenderer>,
         view_rect: Rectangle<f64, Logical>,
         scale: Scale<f64>,
-    ) -> ClosingWindowRenderElement {
+        push: &mut dyn FnMut(ClosingWindowRenderElement),
+    ) {
         let (buffer, offset) = if ctx.target.should_block_out(self.block_out_from) {
             (&self.blocked_out_buffer, self.blocked_out_buffer_offset)
         } else if ctx.target != RenderTarget::Output && self.buffer_with_blocked_out_bg.is_some() {
@@ -195,6 +251,8 @@ impl ClosingWindow {
 
         let anim = match &self.anim_state {
             AnimationState::Waiting { .. } => {
+                self.render_corner_brackets(view_rect, scale, 1., 1., push);
+
                 let elem = TextureRenderElement::from_texture_buffer(
                     buffer.clone(),
                     Point::from((0., 0.)),
@@ -215,7 +273,8 @@ impl ClosingWindow {
                     Relocate::Relative,
                 );
 
-                return elem.into();
+                push(elem.into());
+                return;
             }
             AnimationState::Animating(anim) => anim,
         };
@@ -227,6 +286,9 @@ impl ClosingWindow {
             .program(ProgramType::Close)
             .is_some()
         {
+            // A custom shader decides how the window goes; the brackets just fade.
+            self.render_corner_brackets(view_rect, scale, 1., 1. - clamped_progress as f32, push);
+
             let area_loc = Vec2::new(view_rect.loc.x as f32, view_rect.loc.y as f32);
             let area_size = Vec2::new(view_rect.size.w as f32, view_rect.size.h as f32);
 
@@ -250,7 +312,7 @@ impl ClosingWindow {
             let geo_to_tex =
                 Mat3::from_translation(-tex_loc / tex_size) * Mat3::from_scale(geo_size / tex_size);
 
-            return ShaderRenderElement::new(
+            let elem = ShaderRenderElement::new(
                 ProgramType::Close,
                 view_rect.size,
                 None,
@@ -267,9 +329,19 @@ impl ClosingWindow {
                 HashMap::from([(String::from("niri_tex"), buffer.texture().clone())]),
                 Kind::Unspecified,
             )
-            .with_location(Point::from((0., 0.)))
-            .into();
+            .with_location(Point::from((0., 0.)));
+            push(elem.into());
+            return;
         }
+
+        let rescale = ((1. - clamped_progress) / 5. + 0.8).max(0.);
+        self.render_corner_brackets(
+            view_rect,
+            scale,
+            rescale,
+            1. - clamped_progress as f32,
+            push,
+        );
 
         let elem = TextureRenderElement::from_texture_buffer(
             buffer.clone(),
@@ -286,7 +358,7 @@ impl ClosingWindow {
         let elem = RescaleRenderElement::from_element(
             elem,
             (center - offset).to_physical_precise_round(scale),
-            ((1. - clamped_progress) / 5. + 0.8).max(0.),
+            rescale,
         );
 
         let mut location = self.pos + offset;
@@ -297,6 +369,6 @@ impl ClosingWindow {
             Relocate::Relative,
         );
 
-        elem.into()
+        push(elem.into());
     }
 }

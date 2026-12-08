@@ -1434,6 +1434,19 @@ mod tests {
                     },
                     inactive_color: None,
                 },
+                corner_brackets: CornerBrackets {
+                    on: false,
+                    length: 7.0,
+                    width: 2.0,
+                    color: Color {
+                        r: 0.49803922,
+                        g: 0.78431374,
+                        b: 1.0,
+                        a: 0.9019608,
+                    },
+                    sweep_duration_ms: 750,
+                    sweep_reach: 0.3,
+                },
                 tab_indicator: TabIndicator {
                     off: false,
                     hide_when_single_tab: false,

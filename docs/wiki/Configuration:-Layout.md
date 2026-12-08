@@ -63,6 +63,16 @@ layout {
         // inactive-color "#00000054"
     }
 
+    corner-brackets {
+        off
+        // on
+        length 7
+        width 2
+        color "#8698dfe6"
+        sweep-duration-ms 750
+        sweep-reach 0.3
+    }
+
     tab-indicator {
         // off
         on
@@ -471,6 +481,45 @@ prefer-no-csd
 ```
 
 [CSS box-shadow]: https://developer.mozilla.org/en-US/docs/Web/CSS/box-shadow
+
+### `corner-brackets`
+
+<sup>sortedcord fork</sup>
+
+Terminal-style corner brackets (`┌ ┐ └ ┘`) on the focused window, like box-drawing characters.
+They pair well with a thin `border`: a 1 px rule on every window, and brackets on the focused one.
+
+Set `on` to enable them.
+
+Each bracket is an L at a corner of the window's box (the window including its border), `length` logical pixels along each edge and `width` logical pixels thick, drawn inward from the outer edge, over the border and the window's outermost pixels.
+`color` is the bracket color and opacity.
+
+The brackets animate:
+
+- When a window opens or gains focus (another column, window, workspace or monitor, or the layout getting keyboard focus back from a layer-shell surface), every bracket travels half a lap clockwise round the box, so it lands on the opposite corner. It moves like an inchworm: the leading end sets off first so the bracket stretches, both ends travel together, then the leading end stops on the corner and the trailing end catches up.
+- When the focused window closes, the brackets sweep anticlockwise over the [`window-close`](./Configuration:-Animations.md#window-close) animation, scaling and fading with the window.
+
+`sweep-duration-ms` is the length of a sweep (the close sweep uses the close animation's duration instead).
+`sweep-reach` is the extra length of a travelling bracket, as a share of the distance it travels.
+Sweeps follow `animations { off; }` and `slowdown`.
+
+The brackets fade out with the border, focus ring and gaps for [`full-width-to-edges`](#full-width-to-edges) columns, and are hidden on maximized and fullscreen windows.
+They assume square corners.
+
+```kdl
+layout {
+    focus-ring { off; }
+    border {
+        width 1
+        active-color "#444b6a"
+        inactive-color "#444b6a"
+    }
+    corner-brackets {
+        on
+        color "#8698dfe6"
+    }
+}
+```
 
 ### `tab-indicator`
 

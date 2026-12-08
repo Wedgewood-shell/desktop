@@ -11,6 +11,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
 
 use super::closing_window::{ClosingWindow, ClosingWindowRenderElement};
+use super::corner_brackets::CornerBrackets;
 use super::monitor::InsertPosition;
 use super::tab_indicator::{TabIndicator, TabIndicatorRenderElement, TabInfo};
 use super::tile::{Tile, TileRenderElement, TileRenderSnapshot};
@@ -432,7 +433,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             .map(|(col, &col_x)| {
                 let render_offset = col.render_offset().x;
                 let expanded = col.tiles.len() == 1 && col.tiles[0].has_smart_edges();
-                (col_x + render_offset - aligned_x, render_offset == 0., expanded)
+                (
+                    col_x + render_offset - aligned_x,
+                    render_offset == 0.,
+                    expanded,
+                )
             })
             .collect();
 
@@ -486,8 +491,16 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                         ((view_pos - a) / span).clamp(0., 1.)
                     }
                 };
-                let left = if i > start { progress * toward(i - 1) } else { progress };
-                let right = if i < end { progress * toward(i + 1) } else { progress };
+                let left = if i > start {
+                    progress * toward(i - 1)
+                } else {
+                    progress
+                };
+                let right = if i < end {
+                    progress * toward(i + 1)
+                } else {
+                    progress
+                };
                 sides[i] = (progress, left, right);
             }
             idx = end + 1;
@@ -1572,6 +1585,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         };
 
         let tile_size = tile.tile_size();
+        let corner_brackets = tile.closing_corner_brackets();
 
         let (col_idx, tile_idx) = self
             .columns
@@ -1614,7 +1628,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             tile_pos.x -= offset;
         }
 
-        self.start_close_animation_for_tile(renderer, snapshot, tile_size, tile_pos, blocker);
+        self.start_close_animation_for_tile(
+            renderer,
+            snapshot,
+            tile_size,
+            tile_pos,
+            blocker,
+            corner_brackets,
+        );
     }
 
     fn start_close_animation_for_tile(
@@ -1624,6 +1645,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         tile_size: Size<f64, Logical>,
         tile_pos: Point<f64, Logical>,
         blocker: TransactionBlocker,
+        corner_brackets: Option<CornerBrackets>,
     ) {
         let anim = Animation::new(
             self.clock.clone(),
@@ -1641,7 +1663,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
         let scale = Scale::from(self.scale);
         let res = ClosingWindow::new(
-            renderer, snapshot, scale, tile_size, tile_pos, blocker, anim,
+            renderer,
+            snapshot,
+            scale,
+            tile_size,
+            tile_pos,
+            blocker,
+            anim,
+            corner_brackets,
         );
         match res {
             Ok(closing) => {
@@ -3088,8 +3117,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         // Draw the closing windows on top of the other windows.
         let view_rect = Rectangle::new(Point::from((self.view_pos(), 0.)), self.view_size);
         for closing in self.closing_windows.iter().rev() {
-            let elem = closing.render(ctx.as_gles(), view_rect, scale);
-            push(elem.into());
+            closing.render(ctx.as_gles(), view_rect, scale, &mut |elem| {
+                push(elem.into())
+            });
         }
 
         if self.columns.is_empty() {

@@ -112,6 +112,22 @@ With `center-focused-column "never"` niri can activate another column without
 moving the camera; the column position then steps straight to the new column
 (there is no camera motion to follow).
 
+### Corner brackets: `layout { corner-brackets }`
+
+```kdl
+layout {
+    border { width 1; active-color "#444b6a"; inactive-color "#444b6a"; }
+    corner-brackets { on; color "#8698dfe6"; }
+}
+```
+
+Terminal-style `┌ ┐ └ ┘` brackets on the focused window, matching the shell's `Frame.qml`.
+When a window opens or gains focus, they sweep half a lap clockwise like an inchworm
+(stretch, travel, shrink back onto the opposite corner); when the focused window closes,
+they sweep anticlockwise over the close animation, scaling and fading with it. They fade
+with smart borders and hide on maximized/fullscreen windows. Options: `length`, `width`,
+`color`, `sweep-duration-ms` (750), `sweep-reach` (0.3). See the layout wiki page.
+
 ### Cleaning mode
 
 `niri msg action enter-cleaning-mode` makes niri ignore all keyboard, touchpad, mouse,

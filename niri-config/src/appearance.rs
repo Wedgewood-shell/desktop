@@ -381,6 +381,66 @@ impl MergeWith<ShadowRule> for Shadow {
     }
 }
 
+/// Terminal-style corner brackets (┌ ┐ └ ┘) drawn on the focused window.
+///
+/// Each bracket is an L at a corner of the window (including its border), `length` along each
+/// edge and `width` thick. When a window opens or gains focus, the brackets sweep half a lap
+/// around it clockwise, like an inchworm; when a focused window closes, they sweep back
+/// anticlockwise over the close animation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CornerBrackets {
+    pub on: bool,
+    pub length: f64,
+    pub width: f64,
+    pub color: Color,
+    pub sweep_duration_ms: u32,
+    /// Extra length of a travelling bracket, as a share of the distance it travels.
+    pub sweep_reach: f64,
+}
+
+impl Default for CornerBrackets {
+    fn default() -> Self {
+        Self {
+            on: false,
+            length: 7.,
+            width: 2.,
+            color: Color::from_rgba8_unpremul(127, 200, 255, 230),
+            sweep_duration_ms: 750,
+            sweep_reach: 0.3,
+        }
+    }
+}
+
+impl MergeWith<CornerBracketsPart> for CornerBrackets {
+    fn merge_with(&mut self, part: &CornerBracketsPart) {
+        self.on |= part.on;
+        if part.off {
+            self.on = false;
+        }
+
+        merge!((self, part), length, width, sweep_reach);
+        merge_clone!((self, part), color, sweep_duration_ms);
+    }
+}
+
+#[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+pub struct CornerBracketsPart {
+    #[knuffel(child)]
+    pub off: bool,
+    #[knuffel(child)]
+    pub on: bool,
+    #[knuffel(child, unwrap(argument))]
+    pub length: Option<FloatOrInt<0, 65535>>,
+    #[knuffel(child, unwrap(argument))]
+    pub width: Option<FloatOrInt<0, 65535>>,
+    #[knuffel(child)]
+    pub color: Option<Color>,
+    #[knuffel(child, unwrap(argument))]
+    pub sweep_duration_ms: Option<u32>,
+    #[knuffel(child, unwrap(argument))]
+    pub sweep_reach: Option<FloatOrInt<0, 100>>,
+}
+
 #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
 pub struct ShadowOffset {
     #[knuffel(property, default)]

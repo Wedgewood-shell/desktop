@@ -2,16 +2,19 @@ use knuffel::errors::DecodeError;
 use niri_ipc::{ColumnDisplay, SizeChange};
 
 use crate::appearance::{
-    Border, FocusRing, InsertHint, Shadow, TabIndicator, DEFAULT_BACKGROUND_COLOR,
+    Border, CornerBrackets, FocusRing, InsertHint, Shadow, TabIndicator, DEFAULT_BACKGROUND_COLOR,
 };
 use crate::utils::{expect_only_children, Flag, MergeWith};
-use crate::{BorderRule, Color, FloatOrInt, InsertHintPart, ShadowRule, TabIndicatorPart};
+use crate::{
+    BorderRule, Color, CornerBracketsPart, FloatOrInt, InsertHintPart, ShadowRule, TabIndicatorPart,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     pub focus_ring: FocusRing,
     pub border: Border,
     pub shadow: Shadow,
+    pub corner_brackets: CornerBrackets,
     pub tab_indicator: TabIndicator,
     pub insert_hint: InsertHint,
     pub preset_column_widths: Vec<PresetSize>,
@@ -38,6 +41,7 @@ impl Default for Layout {
             focus_ring: FocusRing::default(),
             border: Border::default(),
             shadow: Shadow::default(),
+            corner_brackets: CornerBrackets::default(),
             tab_indicator: TabIndicator::default(),
             insert_hint: InsertHint::default(),
             preset_column_widths: vec![
@@ -71,6 +75,7 @@ impl MergeWith<LayoutPart> for Layout {
             focus_ring,
             border,
             shadow,
+            corner_brackets,
             tab_indicator,
             insert_hint,
             always_center_single_column,
@@ -115,6 +120,8 @@ pub struct LayoutPart {
     pub border: Option<BorderRule>,
     #[knuffel(child)]
     pub shadow: Option<ShadowRule>,
+    #[knuffel(child)]
+    pub corner_brackets: Option<CornerBracketsPart>,
     #[knuffel(child)]
     pub tab_indicator: Option<TabIndicatorPart>,
     #[knuffel(child)]

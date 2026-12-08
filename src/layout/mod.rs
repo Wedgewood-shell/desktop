@@ -78,6 +78,7 @@ use crate::window::ResolvedWindowRules;
 
 mod carry;
 pub mod closing_window;
+pub mod corner_brackets;
 pub mod floating;
 pub mod focus_ring;
 pub mod insert_hint_element;
@@ -370,6 +371,9 @@ pub struct Layout<W: LayoutElement> {
     clock: Clock,
     /// Time that we last updated render elements for.
     update_render_elements_time: Duration,
+    /// The focused window as of the last render elements update, to sweep the corner brackets
+    /// of a window that gains focus.
+    corner_brackets_focus: Option<W::Id>,
     /// Whether the overview is open.
     ///
     /// This is a boolean flag that controls things like where input goes to. The actual animation
@@ -757,6 +761,7 @@ impl<W: LayoutElement> Layout<W> {
             dnd: None,
             clock,
             update_render_elements_time: Duration::ZERO,
+            corner_brackets_focus: None,
             overview_open: false,
             overview_progress: None,
             options: Rc::new(options),
@@ -784,6 +789,7 @@ impl<W: LayoutElement> Layout<W> {
             dnd: None,
             clock,
             update_render_elements_time: Duration::ZERO,
+            corner_brackets_focus: None,
             overview_open: false,
             overview_progress: None,
             options: opts,
@@ -2919,6 +2925,8 @@ impl<W: LayoutElement> Layout<W> {
 
         self.update_render_elements_time = self.clock.now();
 
+        self.update_corner_brackets_focus();
+
         let zoom = self.overview_zoom();
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if output.is_none_or(|output| move_.output == *output) {
@@ -2964,6 +2972,45 @@ impl<W: LayoutElement> Layout<W> {
         }
         self.update_carry_render_elements(output);
         self.update_carry_drop_render_elements(output);
+    }
+
+    /// Sweeps the corner brackets of a window that just gained focus.
+    fn update_corner_brackets_focus(&mut self) {
+        let focus = if self.is_active {
+            self.focus().map(|win| win.id().clone())
+        } else {
+            None
+        };
+        if focus == self.corner_brackets_focus {
+            return;
+        }
+
+        self.corner_brackets_focus = focus.clone();
+        let Some(id) = focus else {
+            return;
+        };
+
+        if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
+            if move_.tile.window().id() == &id {
+                move_.tile.sweep_corner_brackets(1);
+                return;
+            }
+        }
+
+        let workspaces: Box<dyn Iterator<Item = &mut Workspace<W>>> = match &mut self.monitor_set {
+            MonitorSet::Normal { monitors, .. } => Box::new(
+                monitors
+                    .iter_mut()
+                    .flat_map(|mon| mon.workspaces.iter_mut()),
+            ),
+            MonitorSet::NoOutputs { workspaces } => Box::new(workspaces.iter_mut()),
+        };
+        for ws in workspaces {
+            if let Some(tile) = ws.tiles_mut().find(|tile| tile.window().id() == &id) {
+                tile.sweep_corner_brackets(1);
+                return;
+            }
+        }
     }
 
     pub fn update_shaders(&mut self) {
@@ -4940,7 +4987,7 @@ impl<W: LayoutElement> Layout<W> {
                 let view_rect =
                     Rectangle::new(pos_within_output.upscale(-1.), output_size(&move_.output))
                         .downscale(zoom);
-                move_.tile.update_render_elements(false, view_rect);
+                move_.tile.update_render_elements_for_snapshot(view_rect);
 
                 move_.tile.store_unmap_snapshot_if_empty(
                     renderer,
@@ -5033,6 +5080,7 @@ impl<W: LayoutElement> Layout<W> {
                 };
                 let tile_pos = move_.tile_render_location(zoom);
                 let tile_size = move_.tile.tile_size();
+                let corner_brackets = move_.tile.closing_corner_brackets();
 
                 let output = move_.output.clone();
                 let pointer_pos_within_output = move_.pointer_pos_within_output;
@@ -5050,7 +5098,14 @@ impl<W: LayoutElement> Layout<W> {
                     .unwrap();
 
                 let tile_pos = tile_pos - ws_geo.loc;
-                ws.start_close_animation_for_tile(renderer, snapshot, tile_size, tile_pos, blocker);
+                ws.start_close_animation_for_tile(
+                    renderer,
+                    snapshot,
+                    tile_size,
+                    tile_pos,
+                    blocker,
+                    corner_brackets,
+                );
                 return;
             }
         }

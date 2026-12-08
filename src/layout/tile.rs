@@ -8,6 +8,7 @@ use smithay::backend::renderer::element::{Element, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
+use super::corner_brackets::CornerBrackets;
 use super::focus_ring::{FocusRing, FocusRingRenderElement};
 use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
 use super::shadow::Shadow;
@@ -49,6 +50,9 @@ pub struct Tile<W: LayoutElement> {
 
     /// The shadow around the window.
     shadow: Shadow,
+
+    /// Corner brackets on the focused window.
+    corner_brackets: CornerBrackets,
 
     /// This tile's current sizing mode.
     ///
@@ -247,6 +251,7 @@ impl<W: LayoutElement> Tile<W> {
             border: FocusRing::new(border_config.into()),
             focus_ring: FocusRing::new(focus_ring_config),
             shadow: Shadow::new(shadow_config),
+            corner_brackets: CornerBrackets::new(options.layout.corner_brackets, clock.clone()),
             sizing_mode,
             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
             restore_to_floating: false,
@@ -309,6 +314,9 @@ impl<W: LayoutElement> Tile<W> {
 
         let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
         self.shadow.update_config(shadow_config);
+
+        self.corner_brackets
+            .update_config(self.options.layout.corner_brackets);
 
         self.window.update_config(self.options.blur);
     }
@@ -515,10 +523,14 @@ impl<W: LayoutElement> Tile<W> {
                 self.alpha_animation = None;
             }
         }
+
+        self.corner_brackets.advance_animations();
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
-        self.are_transitions_ongoing() || self.window.rules().baba_is_float == Some(true)
+        self.are_transitions_ongoing()
+            || self.window.rules().baba_is_float == Some(true)
+            || self.corner_brackets.are_animations_ongoing()
     }
 
     pub fn are_transitions_ongoing(&self) -> bool {
@@ -612,7 +624,46 @@ impl<W: LayoutElement> Tile<W> {
             1. - expanded_progress as f32,
         );
 
+        // The brackets sit on the outer edge of the border (or of the window without one), and
+        // fade out with it toward the edges.
+        self.corner_brackets.update_render_elements(
+            animated_tile_size,
+            is_active,
+            self.scale,
+            1. - expanded_progress as f32,
+        );
+
         self.fullscreen_backdrop.resize(animated_tile_size);
+    }
+
+    /// Updates render elements for an unmap snapshot (drawn as inactive), keeping whether the
+    /// tile is focused, so that a close animation can still sweep its brackets.
+    pub fn update_render_elements_for_snapshot(&mut self, view_rect: Rectangle<f64, Logical>) {
+        let brackets_active = self.corner_brackets.is_active();
+        self.update_render_elements(false, view_rect);
+        self.corner_brackets.set_active(brackets_active);
+    }
+
+    /// Sends the corner brackets half a lap round the tile: clockwise for 1, anticlockwise for
+    /// -1.
+    pub fn sweep_corner_brackets(&mut self, direction: i32) {
+        self.corner_brackets.sweep(direction);
+    }
+
+    /// A copy of the corner brackets for the close animation, if they are showing.
+    pub fn closing_corner_brackets(&self) -> Option<CornerBrackets> {
+        if self.carry_drop_hidden || self.carry_ghost.is_some() {
+            return None;
+        }
+
+        let mut brackets = self.corner_brackets.detached();
+        brackets.update_render_elements(
+            self.animated_tile_size(),
+            brackets.is_active(),
+            self.scale,
+            1. - self.expanded_progress() as f32,
+        );
+        brackets.is_visible().then_some(brackets)
     }
 
     pub fn scale(&self) -> f64 {
@@ -635,6 +686,7 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn start_open_animation(&mut self) {
+        self.corner_brackets.sweep(1);
         self.open_animation = Some(OpenAnimation::new(Animation::new(
             self.clock.clone(),
             0.,
@@ -803,9 +855,9 @@ impl<W: LayoutElement> Tile<W> {
         animate: bool,
         transaction: Option<Transaction>,
     ) {
-        let (progress, left, right) = self
-            .smart_edges
-            .map_or((0., 0., 0.), |smart| (smart.progress, smart.left, smart.right));
+        let (progress, left, right) = self.smart_edges.map_or((0., 0., 0.), |smart| {
+            (smart.progress, smart.left, smart.right)
+        });
         self.smart_edges = Some(SmartEdges {
             slot,
             edges,
@@ -849,7 +901,8 @@ impl<W: LayoutElement> Tile<W> {
 
     /// Whether the window is currently drawn edge-to-edge capable (eligible and committed).
     pub(super) fn has_smart_edges(&self) -> bool {
-        self.active_smart_edges().is_some_and(|smart| !smart.leaving)
+        self.active_smart_edges()
+            .is_some_and(|smart| !smart.leaving)
     }
 
     #[cfg(test)]
@@ -1363,6 +1416,13 @@ impl<W: LayoutElement> Tile<W> {
             xray_pos,
             &mut |elem| push(elem.into()),
         );
+
+        // Corner brackets go above the window: they overlap its outer edge like the shell's
+        // frames do. Hidden when maximized/fullscreened, same as the focus ring.
+        if focus_ring && expanded_progress < 1. {
+            self.corner_brackets
+                .render(location, &mut |elem| push(elem.into()));
+        }
 
         // If we're resizing, try to render a shader, or a fallback.
         let mut pushed_resize = false;
